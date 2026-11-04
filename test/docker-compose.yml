@@ -1,0 +1,126 @@
+# End-to-end stack: test-client → mcp-gitlab → a real GitLab CE. setup.rb creates
+# in the fresh GitLab the user mcp-tester, its private project and two tokens,
+# which GitLab generates itself, and writes them into the volume gitlab-tokens;
+# each mcp-gitlab server reads its token from there at /run/secrets through
+# GITLAB_TOKEN_FILE, the path where a Docker secret lies. The networks are
+# internal, so no container reaches the internet, and the test client shares a
+# network with the mcp-gitlab servers only: it holds no GitLab token and has no
+# route to GitLab. `down -v` removes GitLab and the tokens with it.
+# Run with: tests/e2e.sh, which reuses a GitLab that `tests/e2e.sh up` started
+name: mcp-gitlab-e2e
+
+# the service mcp-gitlab builds the image once, the other servers run that image
+x-mcp-gitlab: &mcp-gitlab
+  image: mwaeckerlin/mcp-gitlab
+  pull_policy: never
+  networks:
+    - mcp-gitlab-test-client
+    - mcp-gitlab-upstream
+  volumes:
+    - gitlab-tokens:/run/secrets:ro
+  depends_on:
+    gitlab:
+      condition: service_healthy
+
+services:
+  # the image as GitLab publishes it; tests/e2e.sh copies setup.sh and setup.rb
+  # into it, so the stack builds nothing on top of it
+  gitlab:
+    image: gitlab/gitlab-ce:latest
+    hostname: gitlab
+    shm_size: 256m
+    networks:
+      - mcp-gitlab-upstream
+    volumes:
+      - gitlab-tokens:/tokens
+    environment:
+      # GitLab refuses a password made of common words, and without the root account its database setup fails
+      GITLAB_ROOT_PASSWORD: Zr8-Kw3m-Tq6v-Jx2n-Pd5h
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://gitlab'
+        puma['worker_processes'] = 0
+        sidekiq['concurrency'] = 2
+        prometheus_monitoring['enable'] = false
+        gitlab_rails['usage_ping_enabled'] = false
+    healthcheck:
+      # healthy once GitLab answers and setup.sh has written the tokens
+      test: ["CMD", "bash", "-c", "test -f /var/opt/gitlab/mcp-gitlab-setup-done && curl -fsS --max-time 10 http://localhost/-/readiness"]
+      interval: 10s
+      timeout: 15s
+      start_period: 120s
+      retries: 90
+
+  # the fine-grained token
+  mcp-gitlab:
+    <<: *mcp-gitlab
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    pull_policy: build
+    environment:
+      GITLAB_URL: http://gitlab
+      GITLAB_TOKEN_FILE: /run/secrets/gitlab_token
+
+  # a legacy token with the scope api, which GitLab refuses
+  mcp-gitlab-legacy:
+    <<: *mcp-gitlab
+    environment:
+      GITLAB_URL: http://gitlab
+      GITLAB_TOKEN_FILE: /run/secrets/gitlab_legacy_token
+
+  # no GitLab token at all
+  mcp-gitlab-no-token:
+    <<: *mcp-gitlab
+    environment:
+      GITLAB_URL: http://gitlab
+
+  # the fine-grained token behind MCP_AUTH_TOKEN_FILE
+  mcp-gitlab-auth:
+    <<: *mcp-gitlab
+    secrets:
+      # beside /run/secrets, where the volume with the GitLab tokens lies
+      - source: mcp_auth_token
+        target: /run/mcp/mcp_auth_token
+    environment:
+      GITLAB_URL: http://gitlab
+      GITLAB_TOKEN_FILE: /run/secrets/gitlab_token
+      MCP_AUTH_TOKEN_FILE: /run/mcp/mcp_auth_token
+
+  test-client:
+    build:
+      context: ..
+      dockerfile: test/Dockerfile
+    networks:
+      - mcp-gitlab-test-client
+    environment:
+      MCP_GITLAB_URL: http://mcp-gitlab:4000
+      MCP_GITLAB_LEGACY_URL: http://mcp-gitlab-legacy:4000
+      MCP_GITLAB_NO_TOKEN_URL: http://mcp-gitlab-no-token:4000
+      MCP_GITLAB_AUTH_URL: http://mcp-gitlab-auth:4000
+      MCP_AUTH_TOKEN: ${MCP_TEST_AUTH_TOKEN:?run with --env-file e2e.env}
+      GITLAB_PROJECT: mcp-tester/mcp-probe
+    depends_on:
+      mcp-gitlab:
+        condition: service_healthy
+      mcp-gitlab-legacy:
+        condition: service_healthy
+      mcp-gitlab-no-token:
+        condition: service_healthy
+      mcp-gitlab-auth:
+        condition: service_healthy
+
+secrets:
+  # compose copies the value into the container as the file target names
+  mcp_auth_token:
+    environment: MCP_TEST_AUTH_TOKEN
+
+volumes:
+  gitlab-tokens:
+
+networks:
+  # MCP traffic between the test client and the mcp-gitlab servers only
+  mcp-gitlab-test-client:
+    internal: true
+  # GitLab traffic between the mcp-gitlab servers and GitLab only
+  mcp-gitlab-upstream:
+    internal: true

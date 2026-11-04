@@ -1,0 +1,50 @@
+{
+  "name": "@mwaeckerlin/mcp-gitlab",
+  "version": "1.0.0",
+  "description": "MCP server for sandboxed agents that forwards to the MCP server of GitLab and adds the GitLab token on the server side.",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "docker compose build",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:doc": "plantuml -tsvg ARCHITECTURE.md",
+    "start": "docker compose up --build --force-recreate --remove-orphans",
+    "start:daemon": "docker compose up -d --build --force-recreate --remove-orphans",
+    "start:dev": "docker compose up --build --force-recreate --remove-orphans",
+    "stop": "docker compose down",
+    "deploy": "docker compose push",
+    "dev": "tsx src/server.ts",
+    "test": "node tests/regression.mjs",
+    "test:list": "node tests/regression.mjs --list",
+    "test:docs": "bash tests/docs-contract.sh",
+    "test:compose": "bash tests/compose-contract.sh",
+    "test:unit": "tsc -p tsconfig.json --noEmit && tsx --test --test-concurrency=2 src/*.test.ts",
+    "test:audit": "npm audit --audit-level=low --workspaces=false",
+    "test:image": "npm run build && bash tests/image-contract.sh mwaeckerlin/mcp-gitlab",
+    "test:e2e": "bash tests/e2e.sh",
+    "test:e2e:up": "bash tests/e2e.sh up",
+    "test:e2e:down": "bash tests/e2e.sh down"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mwaeckerlin/mcp-gitlab.git"
+  },
+  "keywords": [
+    "mcp",
+    "gitlab",
+    "security",
+    "typescript"
+  ],
+  "author": "",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/mwaeckerlin/mcp-gitlab/issues"
+  },
+  "homepage": "https://github.com/mwaeckerlin/mcp-gitlab#readme",
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@types/node": "^25.6.0",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3"
+  }
+}
