@@ -53,6 +53,7 @@ Example, read a project:
 | HTTP 401 `{"error":"unauthorized"}` | `MCP_AUTH_TOKEN` missing or wrong | send `Authorization: Bearer $MCP_AUTH_TOKEN` |
 | HTTP 401 from GitLab | the server has no GitLab token, or GitLab does not know it | the operator sets `GITLAB_TOKEN_FILE` |
 | HTTP 403 `{"message":"403 Forbidden"}` | the token is a legacy, project or group token | the operator uses a fine-grained token with «MCP tool: Execute» |
+| tool result `Access denied: This operation requires a fine-grained personal access token with the following permissions: [...]` | the token lacks the permission of the resource the tool acts on | the operator adds the named permissions to the token |
 | HTTP 403 `MCP server disabled for this instance` | the GitLab administrator switched the MCP server off | the administrator allows «Allow access to the MCP server» in the instance settings |
 | HTTP 502 `gitlab_unreachable` | GitLab did not answer | retry later; the message names the cause |
 | HTTP 503 `gitlab_not_configured` | `GITLAB_URL` is not set on the server | the operator sets `GITLAB_URL` |

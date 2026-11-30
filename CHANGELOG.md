@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-11-30 **1.0.1**
+    - The README and the agent instructions say that GitLab CE 19.6 also checks the permission of the resource a tool acts on, such as «Project: Read» for reading a project, beside «MCP tool: Execute», and what the refusal looks like
+    - The end-to-end test gives its fine-grained token «Project: Read» on the personal projects of its user, so it passes against GitLab CE 19.6.2 as it did against 19.5.3
+
 - 2026-11-03 **1.0.0**
     - An agent in a sandbox uses GitLab through the official MCP server of its GitLab instance, with every tool that GitLab version offers, while the GitLab token stays on the server and comes from a Docker secret
     - The server offers the same interface as `mwaeckerlin/mcp-github` and `mwaeckerlin/mcp-gitea`: MCP over HTTP at `/` on port 4000, `/healthz`, and a shared token between sandbox and server

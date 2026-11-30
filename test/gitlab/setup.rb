@@ -1,7 +1,8 @@
 # Runs inside the GitLab of the test stack through setup.sh, after `gitlab-ctl
 # reconfigure`: allows access to the MCP server, creates the user mcp-tester, its
 # private project mcp-tester/mcp-probe, a fine-grained personal access token with
-# the permission «MCP tool: Execute» and a legacy token with the scope `api`, and
+# the permissions «MCP tool: Execute» and «Project: Read» on the personal
+# projects of the user, and a legacy token with the scope `api`, and
 # writes each token into its own file of the directory given as first argument.
 # Runs again unchanged on a restart of the container.
 require 'fileutils'
@@ -44,9 +45,15 @@ def write_token(out, file, response)
   File.write(File.join(out, file), "#{response.payload[:personal_access_token].token}\n")
 end
 
+# since GitLab 19.6 a tool also needs the permission of the resource it acts
+# on: get_project needs «Project: Read» on the personal projects of the user
 write_token(out, 'gitlab_token', Authn::PersonalAccessTokens::CreateGranularService.new(
   current_user: user, organization: organization,
-  granular_scopes: [Authz::GranularScope.new(organization: organization, access: :user, permissions: ['execute_mcp_tool'])],
+  granular_scopes: [
+    Authz::GranularScope.new(organization: organization, access: :user, permissions: ['execute_mcp_tool']),
+    Authz::GranularScope.new(organization: organization, namespace: user.namespace, access: :personal_projects,
+      permissions: ['read_project'])
+  ],
   params: { name: 'mcp-fine-grained', expires_at: expires_at }).execute)
 
 write_token(out, 'gitlab_legacy_token', PersonalAccessTokens::CreateService.new(current_user: user, target_user: user,

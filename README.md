@@ -58,7 +58,7 @@ GitLab accepts two kinds of token at its MCP server: an OAuth access token with 
 
 1. Sign in to GitLab as the user the agent acts as; the agent can do exactly what this user may do.
 2. Avatar › **Edit profile** › **Access** › **Personal access tokens** › **Generate token** › **Fine-grained token**.
-3. Name and expiry date; under **Add resource permissions** the tab **User**, the resource **MCP tool**, the permission **Execute**.
+3. Name and expiry date; under **Add resource permissions** the tab **User**, the resource **MCP tool**, the permission **Execute**, and the permission of every resource the agent reads or changes through a tool. GitLab CE 19.6.2 checks both: `get_project` on a private project answers `Access denied: This operation requires a fine-grained personal access token with the following permissions: [Project: Read]` to a token that carries «MCP tool: Execute» alone.
 4. Store the token in a file, hand it to the server as a Docker secret, and point `GITLAB_TOKEN_FILE` at it.
 
 A legacy personal access token is refused with 403, also with the scope `api`: GitLab CE 19.5.3 answers `{"message":"403 Forbidden"}`, its documentation names the error `insufficient_scope` and the same refusal for project and group access tokens. The administrator of a self-managed instance allows the MCP server with the instance setting «Allow access to the MCP server», which is on in a fresh GitLab CE 19.5.3; while it is off, GitLab answers 403 `MCP server disabled for this instance`.
@@ -101,6 +101,7 @@ Example call, read a project:
 | 401 `unauthorized` of mcp-gitlab | the sandbox sent no or a wrong `MCP_AUTH_TOKEN` | send `Authorization: Bearer <MCP_AUTH_TOKEN>` |
 | 401 of GitLab | no token on the server, or GitLab does not know it | set `GITLAB_TOKEN_FILE` to a valid token |
 | 403 `{"message":"403 Forbidden"}` of GitLab | legacy, project or group token | use a fine-grained token with «MCP tool: Execute» |
+| tool result `Access denied: This operation requires a fine-grained personal access token with the following permissions: [...]` | the token lacks the permission of the resource the tool acts on | add the named permissions to the fine-grained token |
 | 403 `MCP server disabled for this instance` | the MCP server is switched off in the instance settings | the administrator allows «Allow access to the MCP server» |
 | 502 `gitlab_unreachable` | GitLab did not answer within `GITLAB_TIMEOUT` or not at all | check `GITLAB_URL` and the network; the message names the cause |
 | 503 `gitlab_not_configured` | `GITLAB_URL` not set | set `GITLAB_URL` |
