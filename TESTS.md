@@ -11,7 +11,7 @@ Register of all tests, sorted by the [FEATURES.md](FEATURES.md) number each test
 | 1 | `docs` | `npm run test:docs` | none | the files of the repository |
 | 2 | `compose` | `npm run test:compose` | none | `docker compose config` of `docker-compose.yml` with an empty env file |
 | 3 | `unit` | `npm run test:unit` | none | temporary files and local HTTP servers on free ports, removed by each test |
-| 4 | `lock` | `npm run test:lock` | none | a temporary project with its own `package.json` and journal, removed by the test |
+| 4 | `lock` | `npm run test:lock` | none | a temporary project with its own `package.json` and journal, and a fake `docker`, removed by the test |
 | 5 | `audit` | `npm run test:audit` | none | `package-lock.json` |
 | 6 | `image` | `npm run test:image` | none | the image built by `npm run build`, containers without a network, removed by each check |
 | 7 | `e2e` | `npm run test:e2e` | none | the GitLab of `test/docker-compose.yml` that `npm run test:e2e:up` set up for this checkout, reused and left standing; without one a stack of the run under its own project name, removed with its volumes and images at the end; the servers and the test client are built and started fresh in every run |
@@ -26,10 +26,14 @@ The journal `build/regression.json` (or the file `REGRESSION_JOURNAL` names) rec
 
 ## Lock of the regression run
 
-`npm run test:lock` runs `tests/regression-lock.sh` with the real command line of `tests/regression.mjs` in a temporary project, with a lock that counts a run as dead after 2s without a touch.
+`npm run test:lock` runs two scripts. `tests/regression-lock.mjs` drives the real command line of `tests/regression.mjs` in a temporary project. The lock is an exclusive `flock` (util-linux) that a helper process of the run holds until the run ends or dies, so no age and no process number decide who owns it. `tests/e2e-ownership.sh` runs `tests/e2e.sh` with a fake `docker` first in `PATH`, which records its calls and starts no stack.
 
-- **F7** `tests/regression-lock.sh` › second_invocation_refused_while_the_first_runs, first_invocation_finishes_with_its_lock, lock_removed_with_the_run — a second invocation 4s into a 6s group is refused with exit 2, although the lock is older than its stale time, because the group runs as an asynchronous child and the lock keeps being touched (regression: a blocking child stopped the touches, and a live run could be taken over after a minute); the first run ends with 0 and removes its lock.
-- **F7** `tests/regression-lock.sh` › lock_of_a_dead_process_taken_over — a lock whose process no longer exists is taken over, not waited for.
+- **F7** `tests/regression-lock.mjs` › one_of_five_simultaneous_invocations_runs — five invocations started at the same moment: one runs to the end, four are refused with exit 2 and the message «another regression of this project runs».
+- **F7** `tests/regression-lock.mjs` › paused_holder_keeps_its_lock, paused_holder_finishes_after_it_continues — a run stopped with SIGSTOP for 4s keeps its lock, a second invocation is refused, and the run ends with 0 after SIGCONT (regression: a paused live holder was taken for dead after the age of its lock file).
+- **F7** `tests/regression-lock.mjs` › lock_free_after_a_normal_end, lock_of_an_abruptly_ended_holder_is_free, leftover_lock_file_does_not_hold_the_lock — a normal end and a SIGTERM without cleanup both free the lock for the next invocation, and the lock file that stays behind holds nothing.
+- **F7** `tests/e2e-ownership.sh` › failed_listing_keeps_the_stack_on_down, failed_listing_keeps_the_stack_on_up — when `docker ps` fails, `tests/e2e.sh down` and `up` change nothing and say that the containers could not be listed (regression: an empty failed listing counted as «no foreign container»).
+- **F7** `tests/e2e-ownership.sh` › container_of_another_owner_keeps_the_stack, own_containers_are_removed — a container with another owner label keeps the stack; the stack of the checkout is removed.
+- **F7** `tests/e2e-ownership.sh` › down_changes_nothing_while_the_lock_is_held, up_changes_nothing_while_the_lock_is_held — while another command holds the lock of the checkout, `down` and `up` change no stack (regression: they ran before the lock was taken).
 
 ## End-to-end against GitLab CE
 
@@ -90,6 +94,8 @@ The journal `build/regression.json` (or the file `REGRESSION_JOURNAL` names) rec
 - **F10** `tests/image-contract.sh` › build_context_without_tests — the build stage of the server image, built on its own, holds `src/server.ts` and neither `test/`, `tests/`, `.env` nor `test/e2e.env`; `.dockerignore` keeps them out, and `test/Dockerfile.dockerignore` gives the test client `test/e2e.mjs` alone.
 - **F11** `tests/image-contract.sh` › healthy_without_gitlab — the image started without `GITLAB_URL`, without a token and without a network turns healthy from its own `HEALTHCHECK`.
 - **F11, F8** `tests/image-contract.sh` › healthy_on_another_port, healthy_on_an_ipv6_host: with `MCP_GITLAB_PORT=4100`, and with `MCP_GITLAB_HOST=::1` and `MCP_GITLAB_PORT=4200`, the container turns healthy from its own `HEALTHCHECK` (regression: it asked `127.0.0.1:4000` whatever the server listened on).
+- **F11, F8** `tests/image-contract.sh` › healthy_with_a_padded_port_and_host, healthy_with_a_blank_port_and_host: with `MCP_GITLAB_HOST= ::1 ` and `MCP_GITLAB_PORT= 4300 ` (spaces around the values), and with both set to spaces only, the container turns healthy; the check takes host and port through `effectiveListenAddress` of `src/config.ts`, the function the server uses (regression: the check read the port without the trim and the blank rule of the server).
+- **F11, F8** `src/health.test.ts` › healthUrl: the defaults, a port with spaces or blank, a blank, padded or wildcard host, an IPv6 host in brackets, and a port out of range, each as the server reads it.
 
 ## Workflow Contract
 

@@ -31,11 +31,14 @@ _use() {
     STACK="$1"
     export COMPOSE_PROJECT_NAME="${STACK}" E2E_SERVER_IMAGE="mcp-gitlab-e2e-server:${STACK}"
 }
-# no container of the stack carries another owner label
+# no container of the stack carries another owner label; a listing that fails keeps the stack
 _owned() {
-    local foreign
-    foreign=$(docker ps -a --filter "label=com.docker.compose.project=${STACK}" --format '{{.Label "mcp-gitlab.e2e-owner"}}' | grep -c -v -x "${E2E_OWNER}")
-    [[ "${foreign}" == 0 ]]
+    local listing
+    if ! listing=$(docker ps -a --filter "label=com.docker.compose.project=${STACK}" --format '{{.Label "mcp-gitlab.e2e-owner"}}'); then
+        echo "the containers of the stack ${STACK} could not be listed, so the stack stays" >&2
+        return 1
+    fi
+    [[ -z "${listing}" ]] || ! grep -q -v -x "${E2E_OWNER}" <<< "${listing}"
 }
 _down() {
     if ! _owned; then
@@ -58,6 +61,23 @@ _up() {
 
 _use "${WARM}"
 case "${1:-run}" in
+    up | down | run) ;;
+    *)
+        echo "usage: tests/e2e.sh [up|down]" >&2
+        exit 2
+        ;;
+esac
+
+# one command of this checkout at a time, before any stack changes: the servers of the reused stack have fixed names
+LOCK_FILE="${E2E_LOCK_FILE:-../build/e2e.lock}"
+mkdir -p "$(dirname "${LOCK_FILE}")"
+exec 9> "${LOCK_FILE}"
+if ! flock -n 9; then
+    echo "FAIL  another command of the end-to-end suite of this checkout runs"
+    exit 1
+fi
+
+case "${1:-run}" in
     up)
         if _ready; then
             echo "the GitLab of the test stack is set up already"
@@ -71,19 +91,7 @@ case "${1:-run}" in
         exit $?
         ;;
     run) ;;
-    *)
-        echo "usage: tests/e2e.sh [up|down]" >&2
-        exit 2
-        ;;
 esac
-
-# one run of this checkout at a time: the servers of the reused stack have fixed names
-mkdir -p ../build
-exec 9> ../build/e2e.lock
-if ! flock -n 9; then
-    echo "FAIL  another run of the end-to-end suite of this checkout runs"
-    exit 1
-fi
 
 COLD=""
 trap '[[ -n "${COLD}" ]] && { _use "${COLD}"; _down; }' EXIT

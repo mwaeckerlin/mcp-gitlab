@@ -144,6 +144,9 @@ for image in "$@"; do
     _healthy "${image}" healthy_without_gitlab
     _healthy "${image}" healthy_on_another_port -e MCP_GITLAB_PORT=4100
     _healthy "${image}" healthy_on_an_ipv6_host -e MCP_GITLAB_HOST=::1 -e MCP_GITLAB_PORT=4200
+    # the server trims both values and reads a blank one as unset; the check does the same
+    _healthy "${image}" healthy_with_a_padded_port_and_host -e "MCP_GITLAB_HOST= ::1 " -e "MCP_GITLAB_PORT= 4300 "
+    _healthy "${image}" healthy_with_a_blank_port_and_host -e "MCP_GITLAB_HOST=   " -e "MCP_GITLAB_PORT=   "
     # a setting that cannot serve stops the start with a message that names the
     # variable and, for a file, the path; a token value never appears in it
     _start_refused "${image}" token_file_missing "GITLAB_TOKEN_FILE names /run/secrets/gitlab_token, which cannot be read: it does not exist" \

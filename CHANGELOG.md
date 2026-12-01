@@ -1,3 +1,6 @@
+- 2026-12-01 **1.0.4**
+    - The health check of the image reads the host and port exactly as the server does, so a value with surrounding spaces or a blank value no longer leaves a running server unhealthy
+
 - 2026-12-01 **1.0.3**
     - A `GITLAB_URL` that does not parse is reported without its value, so user information or query data in it never reach the log
 

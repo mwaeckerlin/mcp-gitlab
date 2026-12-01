@@ -38,13 +38,20 @@ function mcpEndpointOf(raw: string | undefined): URL | undefined {
   return new URL(`${url.origin}${url.pathname.replace(/\/+$/, "")}/api/v4/mcp`);
 }
 
+/** the host and port the server listens on; the server and its health check read them through this one rule */
+export function effectiveListenAddress(env: NodeJS.ProcessEnv = process.env): { host: string; port: number } {
+  return {
+    host: env.MCP_GITLAB_HOST?.trim() || "0.0.0.0",
+    port: parseInteger("MCP_GITLAB_PORT", env.MCP_GITLAB_PORT, 4000, 1, 65535)
+  };
+}
+
 export function loadServerConfigFromEnv(env: NodeJS.ProcessEnv = process.env, readFile?: ReadTextFile): ServerConfig {
   return {
     mcpEndpoint: mcpEndpointOf(env.GITLAB_URL),
     gitlabToken: loadTokenFile(env, "GITLAB_TOKEN_FILE", readFile),
     mcpAuthToken: loadToken(env, "MCP_AUTH_TOKEN", "MCP_AUTH_TOKEN_FILE", readFile),
     timeoutMs: parseInteger("GITLAB_TIMEOUT", env.GITLAB_TIMEOUT, 120, 1, 86400) * 1000,
-    host: env.MCP_GITLAB_HOST?.trim() || "0.0.0.0",
-    port: parseInteger("MCP_GITLAB_PORT", env.MCP_GITLAB_PORT, 4000, 1, 65535)
+    ...effectiveListenAddress(env)
   };
 }

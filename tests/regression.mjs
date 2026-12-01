@@ -11,7 +11,7 @@
 // Usage: node tests/regression.mjs [--list] [--from <id|position>] [--to <id|position>]
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 // stable ids; `requires` names the groups whose success a group needs, none here:
@@ -28,9 +28,6 @@ const CASES = [
 const IDS = CASES.map((c) => c.id);
 const JOURNAL = resolve(process.env.REGRESSION_JOURNAL?.trim() || "build/regression.json");
 const LOCK = `${JOURNAL}.lock`;
-// a run touches its lock every 10s; a lock of a dead process or untouched for a minute is taken over
-const LOCK_BEAT_MS = Number(process.env.REGRESSION_LOCK_BEAT_MS) || 10_000;
-const LOCK_STALE_MS = Number(process.env.REGRESSION_LOCK_STALE_MS) || 60_000;
 
 function fail(message) {
   console.error(`regression: ${message}`);
@@ -72,54 +69,29 @@ function save(state) {
   renameSync(temporary, JOURNAL);
 }
 
-/** the owner of a lock file lives: its process exists and the file was touched within LOCK_STALE_MS */
-function ownerLives() {
-  let age;
-  try {
-    age = Date.now() - statSync(LOCK).mtimeMs;
-  } catch {
-    return false;
-  }
-  const pid = Number.parseInt(readFileSync(LOCK, "utf8"), 10);
-  // without /proc the touch time alone decides; a file without a pid is a lock being written
-  if (Number.isInteger(pid) && existsSync("/proc/self") && !existsSync(`/proc/${pid}`)) return false;
-  return age < LOCK_STALE_MS;
-}
-
-function takeLock() {
+/**
+ * One run at a time: a helper process holds an exclusive flock (util-linux) on the
+ * lock file and ends when this process closes its stdin, also when this process
+ * dies, so the kernel releases the lock and no age or pid decides who owns it.
+ */
+async function takeLock() {
   mkdirSync(dirname(LOCK), { recursive: true });
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      // the exclusive create admits exactly one run
-      const handle = openSync(LOCK, "wx");
-      writeFileSync(handle, String(process.pid));
-      closeSync(handle);
-      break;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (ownerLives()) fail(`another regression of this project runs (${LOCK}, process ${readFileSync(LOCK, "utf8").trim()})`);
-      // of several runs that find a dead lock, one rename succeeds and the others retry the create
-      try {
-        renameSync(LOCK, `${LOCK}.dead.${process.pid}`);
-        rmSync(`${LOCK}.dead.${process.pid}`, { force: true });
-      } catch {
-        // another run took it over first
-      }
-      if (attempt === 4) fail(`the lock ${LOCK} could not be taken`);
-    }
-  }
-  const timer = setInterval(() => {
-    const now = new Date();
-    utimesSync(LOCK, now, now);
-  }, LOCK_BEAT_MS);
-  timer.unref();
-  const release = () => {
-    clearInterval(timer);
-    if (existsSync(LOCK) && readFileSync(LOCK, "utf8").trim() === String(process.pid)) rmSync(LOCK, { force: true });
-  };
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { release(); process.exit(130); });
-  process.on("exit", release);
-  return release;
+  const holder = spawn("flock", ["-n", "-x", LOCK, "sh", "-c", "echo held; cat > /dev/null"], { stdio: ["pipe", "pipe", "inherit"] });
+  const outcome = await new Promise((done) => {
+    let text = "";
+    holder.stdout.on("data", (chunk) => {
+      text += chunk;
+      if (text.includes("held")) done("held");
+    });
+    holder.on("error", (error) => done(error.code === "ENOENT" ? "no flock" : error.message));
+    holder.on("close", (status) => done(status === 1 ? "busy" : `flock ended with ${status}`));
+  });
+  if (outcome === "busy") fail(`another regression of this project runs (${LOCK})`);
+  if (outcome !== "held") fail(`the lock ${LOCK} could not be taken: ${outcome}${outcome === "no flock" ? "; flock of util-linux is required" : ""}`);
+  holder.unref();
+  holder.stdout.unref();
+  holder.stdin.unref();
+  return () => holder.stdin.end();
 }
 
 if (process.argv.includes("--list")) {
@@ -137,7 +109,7 @@ const expand = (id) => CASES.find((c) => c.id === id).requires.forEach((r) => { 
 const expanded = [...selected].filter((id) => !requested.has(id));
 const partial = first !== 0 || last !== IDS.length - 1;
 
-const release = takeLock();
+const release = await takeLock();
 const source = sourceIdentity();
 let state = existsSync(JOURNAL) ? JSON.parse(readFileSync(JOURNAL, "utf8")) : undefined;
 if (!state || state.phase === "done" || JSON.stringify(state.inventory) !== JSON.stringify(CASES)) {
