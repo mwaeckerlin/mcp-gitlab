@@ -46,6 +46,11 @@ test("loadServerConfigFromEnv: GITLAB_URL that is no http or https address stops
   assert.throws(() => loadServerConfigFromEnv({ GITLAB_URL: "https://user:pw@gitlab.example.com" }), (error: Error) => !error.message.includes("pw"));
 });
 
+test("loadServerConfigFromEnv: a malformed GITLAB_URL with user information and query data is not part of the message", () => {
+  const value = "http://user:secret-token@[bad/path?key=query-secret";
+  assert.throws(() => loadServerConfigFromEnv({ GITLAB_URL: value }), (error: Error) => /^GITLAB_URL must be an http or https address/.test(error.message) && !/secret|user|query|bad/.test(error.message));
+});
+
 test("loadServerConfigFromEnv: reads the GitLab token from GITLAB_TOKEN_FILE without the line break at the end", () => {
   assert.equal(loadServerConfigFromEnv({ GITLAB_TOKEN_FILE: secret("gitlab", "glpat-abc\n") }).gitlabToken, "glpat-abc");
 });

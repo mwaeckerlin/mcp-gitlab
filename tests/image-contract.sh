@@ -159,6 +159,12 @@ for image in "$@"; do
         -e MCP_AUTH_TOKEN=value_that_must_not_be_printed -e MCP_AUTH_TOKEN_FILE=/dev/null
     _start_refused "${image}" gitlab_url_invalid "GITLAB_URL must be an http or https address" \
         -e GITLAB_URL=gitlab.example.com
+    # an address that does not parse, with user information and query data, and
+    # one that parses and carries credentials: the message shows neither
+    _start_refused "${image}" gitlab_url_malformed_with_userinfo "GITLAB_URL must be an http or https address" \
+        -e "GITLAB_URL=http://user:secret_that_must_not_be_printed@[bad/path?key=query_that_must_not_be_printed"
+    _start_refused "${image}" gitlab_url_with_credentials "GITLAB_URL must be an http or https address" \
+        -e "GITLAB_URL=https://user:secret_that_must_not_be_printed@gitlab.example.com/?key=query_that_must_not_be_printed"
     _start_refused "${image}" port_invalid "MCP_GITLAB_PORT must be an integer between 1 and 65535" \
         -e MCP_GITLAB_PORT=70000
 done

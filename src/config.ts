@@ -29,10 +29,11 @@ function mcpEndpointOf(raw: string | undefined): URL | undefined {
   try {
     url = new URL(gitlabUrl);
   } catch {
-    throw new Error(`GITLAB_URL must be an http or https address such as https://gitlab.example.com, got «${gitlabUrl}»`);
+    // the value is never part of a message: it can carry credentials
+    throw new Error("GITLAB_URL must be an http or https address such as https://gitlab.example.com, the value is not a valid URL");
   }
   if ((url.protocol !== "http:" && url.protocol !== "https:") || url.search || url.hash || url.username || url.password) {
-    throw new Error(`GITLAB_URL must be an http or https address without query, fragment or credentials, got «${url.protocol}//${url.host}${url.pathname}»`);
+    throw new Error("GITLAB_URL must be an http or https address without query, fragment or credentials");
   }
   return new URL(`${url.origin}${url.pathname.replace(/\/+$/, "")}/api/v4/mcp`);
 }
