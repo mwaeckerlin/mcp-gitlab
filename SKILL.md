@@ -7,7 +7,7 @@ description: Use this skill for GitLab from a sandboxed agent — projects, merg
 
 The server `mcp-gitlab` forwards MCP requests to the official MCP server of a GitLab instance (`<GITLAB_URL>/api/v4/mcp`) and adds the GitLab token on its side. Every tool comes from GitLab itself; `tools/list` names them and describes their arguments.
 
-## Purpose (sandbox perspective)
+## Purpose
 
 - The agent uses only `MCP_GITLAB_URL`, and `MCP_AUTH_TOKEN` where it is set.
 - Only the server holds the GitLab token. It never enters the sandbox, a prompt or a tool argument.
@@ -34,7 +34,7 @@ Installation: create `~/.openclaw/workspace/skills/mcp-gitlab/`, copy this file 
 - GitLab answers `GET` with 405 and `DELETE` with 404: there is no event stream and no session to end, every answer comes as JSON with its request.
 - Three request headers choose the tools: `X-Gitlab-Enabled-Mcp-Server-Toolsets` names toolsets such as `ci`, `X-Gitlab-Enabled-Mcp-Server-Tools` names single tools, `X-Gitlab-Mcp-Server-Tool-Name-Prefix` puts a prefix such as `gitlab_` before every tool name.
 
-## Working with the tools
+## Tools
 
 - Most tools name a project by `project_id`, its numeric id or its full path such as `group/project`, or by its `url`, exactly one of them; a few, such as `get_pipeline` and `get_job`, take the project as `id`. The schema in `tools/list` says which.
 - Reading tools start with `get_`, `list_` or `search`, writing tools with `save_`, `add_`, `accept_`, `link_` or `fork_`; GitLab marks the reading ones with `readOnlyHint: true`.

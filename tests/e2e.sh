@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end run against a real GitLab CE, set up by test/gitlab/setup.sh.
 #
-#   tests/e2e.sh        the run: the test client's exit code is the result, the
-#                       logs of every container are printed on a failure
+#   tests/e2e.sh        returns the client status; failed cleanup also fails a
+#                       successful run.
 #   tests/e2e.sh up     starts GitLab and sets it up, and leaves it standing
 #   tests/e2e.sh down   removes that stack with its volumes
 #
@@ -31,21 +31,28 @@ _use() {
     STACK="$1"
     export COMPOSE_PROJECT_NAME="${STACK}" E2E_SERVER_IMAGE="mcp-gitlab-e2e-server:${STACK}"
 }
-# no container of the stack carries another owner label; a listing that fails keeps the stack
+# every container of the stack carries this checkout as owner label; a
+# container without the label is no proof, and a listing that fails keeps the stack
 _owned() {
-    local listing
-    if ! listing=$(docker ps -a --filter "label=com.docker.compose.project=${STACK}" --format '{{.Label "mcp-gitlab.e2e-owner"}}'); then
+    local listing id owner
+    if ! listing=$(docker ps -a --filter "label=com.docker.compose.project=${STACK}" --format '{{.ID}} {{.Label "mcp-gitlab.e2e-owner"}}'); then
         echo "the containers of the stack ${STACK} could not be listed, so the stack stays" >&2
         return 1
     fi
-    [[ -z "${listing}" ]] || ! grep -q -v -x "${E2E_OWNER}" <<< "${listing}"
+    while read -r id owner; do
+        [[ -z "${id}" ]] && continue
+        [[ "${owner}" == "${E2E_OWNER}" ]] || return 1
+    done <<< "${listing}"
 }
 _down() {
     if ! _owned; then
-        echo "the stack ${STACK} holds a container of another owner and stays"
+        echo "the stack ${STACK} holds a container of another owner, or of none, and stays"
         return 1
     fi
-    "${COMPOSE[@]}" down -v --remove-orphans
+    if ! "${COMPOSE[@]}" down -v --remove-orphans; then
+        echo "the stack ${STACK} could not be removed"
+        return 1
+    fi
     docker image rm "${E2E_SERVER_IMAGE}" "${STACK}-test-client" > /dev/null 2>&1 || true
 }
 _ready() { _owned && "${COMPOSE[@]}" exec -T gitlab test -f /var/opt/gitlab/mcp-gitlab-setup-done > /dev/null 2>&1; }
@@ -94,7 +101,18 @@ case "${1:-run}" in
 esac
 
 COLD=""
-trap '[[ -n "${COLD}" ]] && { _use "${COLD}"; _down; }' EXIT
+# the stack of this run alone is removed at the end; a removal that fails
+# turns a green run red, and a red run keeps its own status
+_remove_cold() {
+    local status="$1"
+    [[ -n "${COLD}" ]] || return 0
+    _use "${COLD}"
+    if ! _down && [[ ${status} -eq 0 ]]; then
+        echo "FAIL  the stack ${COLD} could not be removed after the run"
+        exit 1
+    fi
+}
+trap '_remove_cold $?' EXIT
 RESULT=1
 if _ready; then
     echo "reusing the GitLab of the test stack"
@@ -117,7 +135,10 @@ fi
 if [[ ${RESULT} -ne 0 ]]; then
     "${COMPOSE[@]}" logs --no-color --tail 200
 fi
-if [[ -z "${COLD}" ]]; then
-    "${COMPOSE[@]}" rm -f -s "${SERVERS[@]}" > /dev/null
+# the reused GitLab stays; only the servers of this run go, and a removal that
+# fails turns a green run red
+if [[ -z "${COLD}" ]] && ! { _owned && "${COMPOSE[@]}" rm -f -s "${SERVERS[@]}" > /dev/null; }; then
+    echo "FAIL  the servers of the stack ${STACK} could not be removed after the run"
+    [[ ${RESULT} -eq 0 ]] && RESULT=1
 fi
 exit "${RESULT}"

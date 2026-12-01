@@ -1,7 +1,8 @@
-// Lock contract of tests/regression.mjs, with the real command line. The lock is
-// an exclusive flock that a helper process holds for the life of the run, so no
-// age and no pid decide who owns it: one of several simultaneous invocations
-// gets it, a paused holder keeps it, a holder that ends abruptly loses it to the kernel.
+// Lock contract of tests/regression.mjs through its real command line. The
+// runner and its direct npm child hold an exclusive flock on the open lock
+// file. Simultaneous invocations are refused and a paused runner keeps it.
+// After the runner is killed, npm keeps the lock while waiting for its test
+// group to end.
 //
 // Usage: node tests/regression-lock.mjs
 import { spawn } from "node:child_process";
@@ -46,7 +47,7 @@ function invoke(group) {
   child.stdout.on("data", (chunk) => { output += chunk; });
   child.stderr.on("data", (chunk) => { output += chunk; });
   const ended = new Promise((done) => child.on("close", (status, signal) => done({ status, signal, output })));
-  // `exit` comes with the end of the process itself; `close` waits for its descendants, which hold its output
+  // `exit` reports the process ending; `close` waits for its output pipes, which npm and the test still hold
   const exited = new Promise((done) => child.on("exit", done));
   return { child, ended, exited };
 }
@@ -88,8 +89,8 @@ try {
   const after = await invoke("compose").ended;
   check("lock_free_after_a_normal_end", after.status === 0, `exit ${after.status}: ${after.output}`);
 
-  // the main process ends without cleaning up while its test process still runs:
-  // the lock stays until that test process has ended
+  // the runner ends while npm still waits for its test group:
+  // npm holds the lock until that group has ended
   rmSync(env.REGRESSION_JOURNAL, { force: true });
   rmSync(join(WORK, "descendant-started"), { force: true });
   rmSync(join(WORK, "descendant-ended"), { force: true });

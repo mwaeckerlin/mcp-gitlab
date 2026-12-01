@@ -1,12 +1,14 @@
 // The regression of this project: every test group, each as its own npm
 // script, in one run that a failed group does not stop. The journal
 // (REGRESSION_JOURNAL, default build/regression.json) records the running group
-// before it starts and its result as soon as it ends, so an interrupted run
-// resumes with the group that was cut off and keeps every group that passed.
-// A run with failures is followed by repair rounds over the failed groups only,
-// and once every group has passed, by one complete final run on the same files;
-// only that final run approves. A changed file turns a final run back into a
-// repair round.
+// before it starts and its result, with the identity of the files it ran on,
+// as soon as it ends, so an interrupted run resumes with the group that was cut
+// off and keeps every group that passed.
+//
+// A run first takes the groups that have not passed yet or failed last, then
+// the catch-up: the groups that passed on other files than the current ones.
+// A group that passed on the current files does not run again. The files are
+// approved once every group has passed on them.
 //
 // Usage: node tests/regression.mjs [--list] [--from <id|position>] [--to <id|position>]
 import { spawn, spawnSync } from "node:child_process";
@@ -69,15 +71,15 @@ function save(state) {
   renameSync(temporary, JOURNAL);
 }
 
-// the descriptor of the locked file; every test process inherits it, so the lock lasts as long as any of them lives
+// the runner and each direct npm child hold the locked file open for their lifetime
 let lockFd;
 
 /**
  * One run at a time: this process opens the lock file and `flock` (util-linux)
  * takes an exclusive lock on that open file. The lock belongs to the open file,
- * which the main process and every test process hold, so the kernel keeps it
- * until the last of them ends, also after the main process died, and no age or
- * process number decides who owns it.
+ * which the main process and its direct npm child hold. The kernel keeps it
+ * until both close it, including after the main process died while npm still
+ * waits for its test group. No age or stored process number decides admission.
  */
 function takeLock() {
   mkdirSync(dirname(LOCK), { recursive: true });
@@ -86,6 +88,15 @@ function takeLock() {
   if (taken.status === 1) fail(`another regression of this project runs (${LOCK})`);
   if (taken.status !== 0) fail(`the lock ${LOCK} could not be taken: ${taken.error?.code === "ENOENT" ? "flock of util-linux is required" : `flock ended with ${taken.status ?? taken.signal}`}`);
   return () => closeSync(lockFd);
+}
+
+/** an asynchronous child that inherits the locked file as descriptor 3 and so keeps the lock while it runs */
+function runScript(script) {
+  return new Promise((done) => {
+    const child = spawn("npm", ["run", script], { stdio: ["inherit", "inherit", "inherit", lockFd] });
+    child.on("error", () => done(1));
+    child.on("close", (status) => done(status ?? 1));
+  });
 }
 
 if (process.argv.includes("--list")) {
@@ -101,92 +112,50 @@ const selected = new Set(requested);
 const expand = (id) => CASES.find((c) => c.id === id).requires.forEach((r) => { selected.add(r); expand(r); });
 [...requested].forEach(expand);
 const expanded = [...selected].filter((id) => !requested.has(id));
-const partial = first !== 0 || last !== IDS.length - 1;
 
 const release = takeLock();
 const source = sourceIdentity();
 let state = existsSync(JOURNAL) ? JSON.parse(readFileSync(JOURNAL, "utf8")) : undefined;
-if (!state || state.phase === "done" || JSON.stringify(state.inventory) !== JSON.stringify(CASES)) {
-  state = { source, inventory: CASES, phase: "final", round: 1, passed: {}, results: {}, running: null, attempts: [] };
-} else if (state.source !== source) {
-  // changed files: a final run is no longer valid; the groups that passed keep their result for the repair round
-  if (state.phase === "final") state.phase = "repair";
-  state.results = {};
-  state.source = source;
+// a journal of another inventory or of the earlier format starts afresh
+if (!state || JSON.stringify(state.inventory) !== JSON.stringify(CASES) || state.version !== 2) {
+  state = { version: 2, inventory: CASES, last: {}, running: null, attempts: [] };
 }
 if (state.running) console.log(`regression: resuming, «${state.running}» was interrupted`);
 state.running = null;
 save(state);
 
-/** an asynchronous child that inherits the locked file as descriptor 3 and so keeps the lock while it runs */
-function runScript(script) {
-  return new Promise((done) => {
-    const child = spawn("npm", ["run", script], { stdio: ["inherit", "inherit", "inherit", lockFd] });
-    child.on("error", () => done(1));
-    child.on("close", (status) => done(status ?? 1));
-  });
-}
+const greenNow = (id) => state.last[id]?.outcome === "passed" && state.last[id].source === source;
+const neverGreen = (id) => state.last[id]?.outcome !== "passed";
 
-async function runRound() {
-  const phase = state.phase;
-  const known = phase === "final" ? state.results : state.passed;
-  for (const c of CASES) {
-    if (!selected.has(c.id)) continue;
-    if (known[c.id]?.outcome === "passed" || state.results[c.id]) continue;
-    const missing = c.requires.filter((r) => known[r]?.outcome !== "passed");
-    if (missing.length) {
-      console.log(`regression: ${c.id} blocked by ${missing.join(", ")}`);
-      continue;
-    }
-    state.running = c.id;
-    save(state);
-    console.log(`\n=== regression ${phase} round ${state.round}: ${c.id} (npm run ${c.script})`);
-    const started = Date.now();
-    const code = await runScript(c.script);
-    const record = { id: c.id, phase, round: state.round, seconds: Math.round((Date.now() - started) / 1000), exit: code, outcome: code === 0 ? "passed" : "failed" };
-    state.attempts.push(record);
-    state.results[c.id] = record;
-    if (code === 0) state.passed[c.id] = record;
-    else delete state.passed[c.id];
-    state.running = null;
-    save(state);
-    console.log(`=== regression: ${c.id} ${record.outcome} in ${record.seconds}s`);
+async function run(c, kind) {
+  const missing = c.requires.filter((r) => !greenNow(r));
+  if (missing.length) {
+    console.log(`regression: ${c.id} blocked by ${missing.join(", ")}`);
+    return;
   }
-}
-
-await runRound();
-let approved = false;
-const roundComplete = IDS.every((id) => state.results[id] || (state.phase !== "final" && state.passed[id]?.outcome === "passed"));
-if (!partial && roundComplete) {
-  const failedNow = IDS.filter((id) => state.results[id]?.outcome === "failed");
-  if (state.phase === "final" && failedNow.length === 0) {
-    approved = true;
-    state.phase = "done";
-  } else {
-    const allPassed = IDS.every((id) => state.passed[id]?.outcome === "passed");
-    state.phase = allPassed ? "final" : "repair";
-    state.round += 1;
-    state.results = {};
-    save(state);
-    if (allPassed) {
-      console.log("\nregression: every group has passed; the complete final run follows");
-      await runRound();
-      approved = IDS.every((id) => state.results[id]?.outcome === "passed");
-      state.phase = approved ? "done" : "repair";
-      if (!approved) {
-        state.round += 1;
-        state.results = {};
-      }
-    }
-  }
+  state.running = c.id;
   save(state);
+  console.log(`\n=== regression ${kind}: ${c.id} (npm run ${c.script})`);
+  const started = Date.now();
+  const code = await runScript(c.script);
+  const record = { id: c.id, kind, source, seconds: Math.round((Date.now() - started) / 1000), exit: code, outcome: code === 0 ? "passed" : "failed" };
+  state.attempts.push(record);
+  state.last[c.id] = record;
+  state.running = null;
+  save(state);
+  console.log(`=== regression: ${c.id} ${record.outcome} in ${record.seconds}s`);
 }
+
+// first what never passed or failed last, then the catch-up of what passed on other files
+for (const c of CASES) if (selected.has(c.id) && neverGreen(c.id)) await run(c, "repair");
+for (const c of CASES) if (selected.has(c.id) && !greenNow(c.id) && !neverGreen(c.id)) await run(c, "catch-up");
 release();
 
-const evidence = state.phase === "done" ? Object.fromEntries(IDS.map((id) => [id, state.passed[id]])) : state.phase === "final" ? state.results : state.passed;
-const failed = IDS.filter((id) => state.attempts.at(-1) && state.attempts.filter((a) => a.id === id).at(-1)?.outcome === "failed" && evidence[id]?.outcome !== "passed");
-const passedCount = IDS.filter((id) => evidence[id]?.outcome === "passed").length;
+const green = IDS.filter(greenNow);
+const failed = IDS.filter((id) => state.last[id]?.outcome === "failed");
+const pending = IDS.length - green.length - failed.length;
+const approved = green.length === IDS.length;
 const pct = (n) => `${((100 * n) / IDS.length).toFixed(0)}%`;
-console.log(`\nregression: ${passedCount}/${IDS.length} passed (${pct(passedCount)}), ${failed.length} failed (${pct(failed.length)})${failed.length ? `: ${failed.join(", ")}` : ""}, ${IDS.length - passedCount - failed.length} pending; selected ${selected.size}${expanded.length ? `, added as prerequisite: ${expanded.join(", ")}` : ""}; journal ${JOURNAL}`);
-console.log(approved ? "regression: APPROVED — every group passed in one complete final run" : partial ? "regression: partial run, no approval" : "regression: NOT approved");
-process.exit(approved || (partial && failed.filter((id) => selected.has(id)).length === 0) ? 0 : 1);
+console.log(`\nregression: ${green.length}/${IDS.length} passed on the current files (${pct(green.length)}), ${failed.length} failed (${pct(failed.length)})${failed.length ? `: ${failed.join(", ")}` : ""}, ${pending} pending; selected ${selected.size}${expanded.length ? `, added as prerequisite: ${expanded.join(", ")}` : ""}; journal ${JOURNAL}`);
+console.log(approved ? "regression: APPROVED, every group passed on the current files" : "regression: NOT approved yet");
+process.exit([...selected].every(greenNow) ? 0 : 1);

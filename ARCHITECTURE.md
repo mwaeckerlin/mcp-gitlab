@@ -203,7 +203,7 @@ The [shared workflow](#shared-workflow) builds the image on every push to `maste
 ### 8.1 Security
 
 - The token of the code hosting service lives in a file on the server; the sandbox knows only `MCP_GITLAB_URL` and `MCP_AUTH_TOKEN`.
-- Without `MCP_AUTH_TOKEN` the server accepts every request. The sample stack publishes its port on every address of the host unless `BIND_ADDRESS` names one, so a stack without a token sets `BIND_ADDRESS=127.0.0.1`.
+- If neither `MCP_AUTH_TOKEN` nor `MCP_AUTH_TOKEN_FILE` is configured, the server accepts every request. The sample stack publishes its port on every address of the host unless `BIND_ADDRESS` names one, so a stack without a token sets `BIND_ADDRESS=127.0.0.1`.
 - An `http://` address in `GITLAB_URL` sends the token unencrypted and belongs on a closed network only.
 - The code hosting service decides what a call may do; the agent can do what the owner of the token may do.
 

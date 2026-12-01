@@ -1,5 +1,14 @@
+- 2026-12-01 **1.0.6**
+    - Image contracts use only container IDs returned by their own successful creation and fail when cleanup fails. Docker errors and nonexecutable programs no longer count as interpreter absence; the build-context check also verifies its command and image-removal status.
+    - Image contracts build and check a private checkout tag under a lock, then remove it. Cleanup failures fail a successful check and preserve an earlier failure's status.
+    - Regression results retain their source identity. After a repair, only groups not yet successful on the current files run; already successful groups are not repeated. Range results contribute to complete approval.
+    - E2E cleanup preserves containers without an owner label, including an unlabelled container listed after this checkout's containers.
+    - A failed cleanup stops startup or fails an otherwise successful E2E run, including server removal from a reused GitLab stack. An earlier test failure keeps its exit status.
+    - The guide explains authentication from files, local health status, response-header timeouts and the variables passed by the example stack.
+    - Runner comments describe the lock shared by the runner and its direct npm child. A new push cancels the earlier pipeline for the same branch.
+
 - 2026-12-01 **1.0.5**
-    - A second `npm test` of the project is refused for as long as any test process of the first run still lives, also after the first `npm test` itself was stopped
+    - A second test run is refused while the first runner or its direct npm child is still running, including after the runner itself was stopped
 
 - 2026-12-01 **1.0.4**
     - The health check of the image reads the host and port exactly as the server does, so a value with surrounding spaces or a blank value no longer leaves a running server unhealthy
