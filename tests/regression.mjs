@@ -11,7 +11,7 @@
 // Usage: node tests/regression.mjs [--list] [--from <id|position>] [--to <id|position>]
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 // stable ids; `requires` names the groups whose success a group needs, none here:
@@ -69,29 +69,23 @@ function save(state) {
   renameSync(temporary, JOURNAL);
 }
 
+// the descriptor of the locked file; every test process inherits it, so the lock lasts as long as any of them lives
+let lockFd;
+
 /**
- * One run at a time: a helper process holds an exclusive flock (util-linux) on the
- * lock file and ends when this process closes its stdin, also when this process
- * dies, so the kernel releases the lock and no age or pid decides who owns it.
+ * One run at a time: this process opens the lock file and `flock` (util-linux)
+ * takes an exclusive lock on that open file. The lock belongs to the open file,
+ * which the main process and every test process hold, so the kernel keeps it
+ * until the last of them ends, also after the main process died, and no age or
+ * process number decides who owns it.
  */
-async function takeLock() {
+function takeLock() {
   mkdirSync(dirname(LOCK), { recursive: true });
-  const holder = spawn("flock", ["-n", "-x", LOCK, "sh", "-c", "echo held; cat > /dev/null"], { stdio: ["pipe", "pipe", "inherit"] });
-  const outcome = await new Promise((done) => {
-    let text = "";
-    holder.stdout.on("data", (chunk) => {
-      text += chunk;
-      if (text.includes("held")) done("held");
-    });
-    holder.on("error", (error) => done(error.code === "ENOENT" ? "no flock" : error.message));
-    holder.on("close", (status) => done(status === 1 ? "busy" : `flock ended with ${status}`));
-  });
-  if (outcome === "busy") fail(`another regression of this project runs (${LOCK})`);
-  if (outcome !== "held") fail(`the lock ${LOCK} could not be taken: ${outcome}${outcome === "no flock" ? "; flock of util-linux is required" : ""}`);
-  holder.unref();
-  holder.stdout.unref();
-  holder.stdin.unref();
-  return () => holder.stdin.end();
+  lockFd = openSync(LOCK, "a");
+  const taken = spawnSync("flock", ["-n", "-x", "3"], { stdio: ["ignore", "inherit", "inherit", lockFd] });
+  if (taken.status === 1) fail(`another regression of this project runs (${LOCK})`);
+  if (taken.status !== 0) fail(`the lock ${LOCK} could not be taken: ${taken.error?.code === "ENOENT" ? "flock of util-linux is required" : `flock ended with ${taken.status ?? taken.signal}`}`);
+  return () => closeSync(lockFd);
 }
 
 if (process.argv.includes("--list")) {
@@ -109,7 +103,7 @@ const expand = (id) => CASES.find((c) => c.id === id).requires.forEach((r) => { 
 const expanded = [...selected].filter((id) => !requested.has(id));
 const partial = first !== 0 || last !== IDS.length - 1;
 
-const release = await takeLock();
+const release = takeLock();
 const source = sourceIdentity();
 let state = existsSync(JOURNAL) ? JSON.parse(readFileSync(JOURNAL, "utf8")) : undefined;
 if (!state || state.phase === "done" || JSON.stringify(state.inventory) !== JSON.stringify(CASES)) {
@@ -124,10 +118,10 @@ if (state.running) console.log(`regression: resuming, «${state.running}» was i
 state.running = null;
 save(state);
 
-/** an asynchronous child, so that the timer of the lock keeps touching it while the group runs */
+/** an asynchronous child that inherits the locked file as descriptor 3 and so keeps the lock while it runs */
 function runScript(script) {
   return new Promise((done) => {
-    const child = spawn("npm", ["run", script], { stdio: "inherit" });
+    const child = spawn("npm", ["run", script], { stdio: ["inherit", "inherit", "inherit", lockFd] });
     child.on("error", () => done(1));
     child.on("close", (status) => done(status ?? 1));
   });

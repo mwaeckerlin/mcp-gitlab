@@ -1,3 +1,6 @@
+- 2026-12-01 **1.0.5**
+    - A second `npm test` of the project is refused for as long as any test process of the first run still lives, also after the first `npm test` itself was stopped
+
 - 2026-12-01 **1.0.4**
     - The health check of the image reads the host and port exactly as the server does, so a value with surrounding spaces or a blank value no longer leaves a running server unhealthy
 
