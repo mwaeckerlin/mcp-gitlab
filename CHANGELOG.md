@@ -1,4 +1,6 @@
-# Changelog
+- 2026-12-01 **1.0.2**
+    - The README puts MCP use before administration and groups the security, configuration and troubleshooting instructions under their audience.
+    - The health check of the image asks the address and port the server listens on (`MCP_GITLAB_HOST`, `MCP_GITLAB_PORT`, also an IPv6 host), so a container with another port or host turns healthy
 
 - 2026-11-30 **1.0.1**
     - The README and the agent instructions say that GitLab CE 19.6 also checks the permission of the resource a tool acts on, such as «Project: Read» for reading a project, beside «MCP tool: Execute», and what the refusal looks like

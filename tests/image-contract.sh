@@ -96,6 +96,26 @@ _start_refused() {
     fi
 }
 
+# the container reports its health itself; no event reaches this script, so the
+# state is read every second, at most 30 times
+_healthy() {
+    local image="$1" name="$2"
+    shift 2
+    local container="mcp-gitlab-health-$$-${name}" state=""
+    docker run -d --name "${container}" --label "claude.machine-run=${PACTA_LOCK_HOLDER_MACHINE:-}" --pull=never --network none --health-interval=2s "$@" "${image}" > /dev/null
+    for _ in $(seq 1 30); do
+        state=$(docker inspect --format '{{.State.Health.Status}}' "${container}" 2>/dev/null)
+        [[ "${state}" == "healthy" ]] && break
+        sleep 1
+    done
+    if [[ "${state}" == "healthy" ]]; then
+        _pass "${image}_${name}"
+    else
+        _fail "${image}_${name}" "health «${state}»: $(docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "${container}" 2>&1 | tail -n 3)"
+    fi
+    docker rm -f "${container}" > /dev/null 2>&1
+}
+
 echo "==> Image contract: headless image with its own health check"
 
 for image in "$@"; do
@@ -119,23 +139,11 @@ for image in "$@"; do
         _fail "${image}_not_root" "the image runs as «${USER_ID:-root}»"
     fi
     # the HEALTHCHECK must run without a shell, because the image has none, and
-    # report healthy without GITLAB_URL and without a token
-    NAME="mcp-gitlab-health-$$"
-    docker run -d --name "${NAME}" --pull=never --network none --health-interval=2s "${image}" > /dev/null
-    STATE=""
-    # the container reports its health itself; no event reaches this script, so
-    # the state is read every second, at most 30 times
-    for _ in $(seq 1 30); do
-        STATE=$(docker inspect --format '{{.State.Health.Status}}' "${NAME}" 2>/dev/null)
-        [[ "${STATE}" == "healthy" ]] && break
-        sleep 1
-    done
-    if [[ "${STATE}" == "healthy" ]]; then
-        _pass "${image}_healthy_without_gitlab"
-    else
-        _fail "${image}_healthy_without_gitlab" "health «${STATE}»: $(docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "${NAME}" 2>&1 | tail -n 3)"
-    fi
-    docker rm -f "${NAME}" > /dev/null 2>&1
+    # report healthy without GITLAB_URL and without a token, on the default
+    # address, on another port and on an IPv6 host
+    _healthy "${image}" healthy_without_gitlab
+    _healthy "${image}" healthy_on_another_port -e MCP_GITLAB_PORT=4100
+    _healthy "${image}" healthy_on_an_ipv6_host -e MCP_GITLAB_HOST=::1 -e MCP_GITLAB_PORT=4200
     # a setting that cannot serve stops the start with a message that names the
     # variable and, for a file, the path; a token value never appears in it
     _start_refused "${image}" token_file_missing "GITLAB_TOKEN_FILE names /run/secrets/gitlab_token, which cannot be read: it does not exist" \

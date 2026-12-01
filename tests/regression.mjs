@@ -9,9 +9,9 @@
 // repair round.
 //
 // Usage: node tests/regression.mjs [--list] [--from <id|position>] [--to <id|position>]
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 // stable ids; `requires` names the groups whose success a group needs, none here:
@@ -20,6 +20,7 @@ const CASES = [
   { id: "docs", script: "test:docs", requires: [] },
   { id: "compose", script: "test:compose", requires: [] },
   { id: "unit", script: "test:unit", requires: [] },
+  { id: "lock", script: "test:lock", requires: [] },
   { id: "audit", script: "test:audit", requires: [] },
   { id: "image", script: "test:image", requires: [] },
   { id: "e2e", script: "test:e2e", requires: [] }
@@ -27,9 +28,9 @@ const CASES = [
 const IDS = CASES.map((c) => c.id);
 const JOURNAL = resolve(process.env.REGRESSION_JOURNAL?.trim() || "build/regression.json");
 const LOCK = `${JOURNAL}.lock`;
-// a run renews its lock every 10s; a lock older than a minute belongs to a run that died
-const LOCK_BEAT_MS = 10_000;
-const LOCK_STALE_MS = 60_000;
+// a run touches its lock every 10s; a lock of a dead process or untouched for a minute is taken over
+const LOCK_BEAT_MS = Number(process.env.REGRESSION_LOCK_BEAT_MS) || 10_000;
+const LOCK_STALE_MS = Number(process.env.REGRESSION_LOCK_STALE_MS) || 60_000;
 
 function fail(message) {
   console.error(`regression: ${message}`);
@@ -71,20 +72,54 @@ function save(state) {
   renameSync(temporary, JOURNAL);
 }
 
+/** the owner of a lock file lives: its process exists and the file was touched within LOCK_STALE_MS */
+function ownerLives() {
+  let age;
+  try {
+    age = Date.now() - statSync(LOCK).mtimeMs;
+  } catch {
+    return false;
+  }
+  const pid = Number.parseInt(readFileSync(LOCK, "utf8"), 10);
+  // without /proc the touch time alone decides; a file without a pid is a lock being written
+  if (Number.isInteger(pid) && existsSync("/proc/self") && !existsSync(`/proc/${pid}`)) return false;
+  return age < LOCK_STALE_MS;
+}
+
 function takeLock() {
   mkdirSync(dirname(LOCK), { recursive: true });
-  if (existsSync(LOCK)) {
-    const age = Date.now() - Number(readFileSync(LOCK, "utf8"));
-    if (age < LOCK_STALE_MS) fail(`another regression of this project runs (${LOCK}, renewed ${Math.round(age / 1000)}s ago)`);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      // the exclusive create admits exactly one run
+      const handle = openSync(LOCK, "wx");
+      writeFileSync(handle, String(process.pid));
+      closeSync(handle);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (ownerLives()) fail(`another regression of this project runs (${LOCK}, process ${readFileSync(LOCK, "utf8").trim()})`);
+      // of several runs that find a dead lock, one rename succeeds and the others retry the create
+      try {
+        renameSync(LOCK, `${LOCK}.dead.${process.pid}`);
+        rmSync(`${LOCK}.dead.${process.pid}`, { force: true });
+      } catch {
+        // another run took it over first
+      }
+      if (attempt === 4) fail(`the lock ${LOCK} could not be taken`);
+    }
   }
-  const beat = () => writeFileSync(LOCK, String(Date.now()));
-  beat();
-  const timer = setInterval(beat, LOCK_BEAT_MS);
+  const timer = setInterval(() => {
+    const now = new Date();
+    utimesSync(LOCK, now, now);
+  }, LOCK_BEAT_MS);
   timer.unref();
-  return () => {
+  const release = () => {
     clearInterval(timer);
-    rmSync(LOCK, { force: true });
+    if (existsSync(LOCK) && readFileSync(LOCK, "utf8").trim() === String(process.pid)) rmSync(LOCK, { force: true });
   };
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { release(); process.exit(130); });
+  process.on("exit", release);
+  return release;
 }
 
 if (process.argv.includes("--list")) {
@@ -117,7 +152,16 @@ if (state.running) console.log(`regression: resuming, «${state.running}» was i
 state.running = null;
 save(state);
 
-function runRound() {
+/** an asynchronous child, so that the timer of the lock keeps touching it while the group runs */
+function runScript(script) {
+  return new Promise((done) => {
+    const child = spawn("npm", ["run", script], { stdio: "inherit" });
+    child.on("error", () => done(1));
+    child.on("close", (status) => done(status ?? 1));
+  });
+}
+
+async function runRound() {
   const phase = state.phase;
   const known = phase === "final" ? state.results : state.passed;
   for (const c of CASES) {
@@ -132,7 +176,7 @@ function runRound() {
     save(state);
     console.log(`\n=== regression ${phase} round ${state.round}: ${c.id} (npm run ${c.script})`);
     const started = Date.now();
-    const code = spawnSync("npm", ["run", c.script], { stdio: "inherit" }).status ?? 1;
+    const code = await runScript(c.script);
     const record = { id: c.id, phase, round: state.round, seconds: Math.round((Date.now() - started) / 1000), exit: code, outcome: code === 0 ? "passed" : "failed" };
     state.attempts.push(record);
     state.results[c.id] = record;
@@ -144,7 +188,7 @@ function runRound() {
   }
 }
 
-runRound();
+await runRound();
 let approved = false;
 const roundComplete = IDS.every((id) => state.results[id] || (state.phase !== "final" && state.passed[id]?.outcome === "passed"));
 if (!partial && roundComplete) {
@@ -160,7 +204,7 @@ if (!partial && roundComplete) {
     save(state);
     if (allPassed) {
       console.log("\nregression: every group has passed; the complete final run follows");
-      runRound();
+      await runRound();
       approved = IDS.every((id) => state.results[id]?.outcome === "passed");
       state.phase = approved ? "done" : "repair";
       if (!approved) {

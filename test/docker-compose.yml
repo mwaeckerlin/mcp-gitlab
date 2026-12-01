@@ -6,12 +6,19 @@
 # internal, so no container reaches the internet, and the test client shares a
 # network with the mcp-gitlab servers only: it holds no GitLab token and has no
 # route to GitLab. `down -v` removes GitLab and the tokens with it.
-# Run with: tests/e2e.sh, which reuses a GitLab that `tests/e2e.sh up` started
-name: mcp-gitlab-e2e
+# Run with: tests/e2e.sh, which reuses a GitLab that `tests/e2e.sh up` started;
+# it names the compose project, the server image and the owner label of a stack
+
+# the machine queue attributes the containers to the run that started them, and
+# tests/e2e.sh removes only a stack whose containers carry its owner
+x-labels: &labels
+  claude.machine-run: ${PACTA_LOCK_HOLDER_MACHINE:-}
+  mcp-gitlab.e2e-owner: ${E2E_OWNER:?run the stack through tests/e2e.sh}
 
 # the service mcp-gitlab builds the image once, the other servers run that image
 x-mcp-gitlab: &mcp-gitlab
-  image: mwaeckerlin/mcp-gitlab
+  labels: *labels
+  image: ${E2E_SERVER_IMAGE:?run the stack through tests/e2e.sh}
   pull_policy: never
   networks:
     - mcp-gitlab-test-client
@@ -26,6 +33,7 @@ services:
   # the image as GitLab publishes it; tests/e2e.sh copies setup.sh and setup.rb
   # into it, so the stack builds nothing on top of it
   gitlab:
+    labels: *labels
     image: gitlab/gitlab-ce:latest
     hostname: gitlab
     shm_size: 256m
@@ -87,6 +95,7 @@ services:
       MCP_AUTH_TOKEN_FILE: /run/mcp/mcp_auth_token
 
   test-client:
+    labels: *labels
     build:
       context: ..
       dockerfile: test/Dockerfile

@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/mcp-gitlab",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "MCP server for sandboxed agents that forwards to the MCP server of GitLab and adds the GitLab token on the server side.",
   "main": "dist/server.js",
   "scripts": {
@@ -17,6 +17,7 @@
     "test:list": "node tests/regression.mjs --list",
     "test:docs": "bash tests/docs-contract.sh",
     "test:compose": "bash tests/compose-contract.sh",
+    "test:lock": "bash tests/regression-lock.sh",
     "test:unit": "tsc -p tsconfig.json --noEmit && tsx --test --test-concurrency=2 src/*.test.ts",
     "test:audit": "npm audit --audit-level=low --workspaces=false",
     "test:image": "npm run build && bash tests/image-contract.sh mwaeckerlin/mcp-gitlab",

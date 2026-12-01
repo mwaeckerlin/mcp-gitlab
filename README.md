@@ -1,12 +1,26 @@
 # MCP GitLab
 
-MCP server for sandboxed agents that forwards every request to the official MCP server of a GitLab instance and adds the GitLab token on the server side.
+Give sandboxed agents access to GitLab's MCP tools while keeping the GitLab token outside the sandbox.
 
 GitLab ships its own MCP server at `<instance>/api/v4/mcp`, in the Free tier and in the Community Edition. An agent in a sandbox should use it without ever holding a GitLab token. `mwaeckerlin/mcp-gitlab` stands between the two: the sandbox talks to it exactly as it talks to [mwaeckerlin/mcp-github](https://github.com/mwaeckerlin/mcp-github) and [mwaeckerlin/mcp-gitea](https://github.com/mwaeckerlin/mcp-gitea), and the server passes each request to GitLab with the token it reads from a Docker secret. The tools are the ones GitLab offers, so they follow the GitLab version without a release of this server.
 
 The numbered feature list is in [FEATURES.md](FEATURES.md), the tests in [TESTS.md](TESTS.md), the architecture in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Security Model
+## Agent use
+
+The sandbox connects with the streamable HTTP transport of MCP to `MCP_GITLAB_URL`. GitLab answers every `POST` with JSON and offers no event stream: `GET` returns its 405. `tools/list` returns the tools of the GitLab version, with their argument schemas. Three request headers of GitLab choose the tools: `X-Gitlab-Enabled-Mcp-Server-Toolsets` names toolsets, such as `ci`; `X-Gitlab-Enabled-Mcp-Server-Tools` names single tools; `X-Gitlab-Mcp-Server-Tool-Name-Prefix` puts a prefix before every tool name, such as `gitlab_`.
+
+Example call, read a project:
+
+```json
+{ "name": "get_project", "arguments": { "project_id": "mwaeckerlin/mcp-gitlab" } }
+```
+
+`SKILL.md` carries the instructions for the agent; the image ships it at `/app/skills/mcp-gitlab/SKILL.md`.
+
+## Administration
+
+### Security model
 
 1. The sandboxed client calls this server, at `MCP_GITLAB_URL`.
 2. The server, outside the sandbox, reads the GitLab token from the file `GITLAB_TOKEN_FILE` names and adds it as `Authorization: Bearer` to the request it passes to `<GITLAB_URL>/api/v4/mcp`.
@@ -18,9 +32,7 @@ The numbered feature list is in [FEATURES.md](FEATURES.md), the tests in [TESTS.
 - The OAuth challenge of GitLab stays on the server, so the agent does not start a login of its own; a redirect of GitLab is not followed with the token.
 - No token appears in an error message of the server.
 
-## Configuration
-
-### Server
+### Configuration
 
 Every variable is optional; an empty value counts as unset.
 
@@ -38,7 +50,7 @@ A GitLab with a certificate of a private authority needs that authority in `NODE
 
 The GitLab token is read from a file only. A token in the environment shows in `docker inspect` and in the environment of every process of the container; a Docker secret keeps it in a file under `/run/secrets`.
 
-### Security Trade-offs
+### Security trade-offs
 
 - **Without `MCP_AUTH_TOKEN`** the server accepts every request and acts with the token of the server: every client that reaches port 4000 can do in GitLab what the owner of the token may do. Publish no port where the sandbox reaches the server over a Docker network, set `BIND_ADDRESS=127.0.0.1` for the sample stack, or set `MCP_AUTH_TOKEN_FILE`.
 - **An `http://` address in `GITLAB_URL`** sends the token unencrypted and belongs on a closed network only, like the test stack.
@@ -52,7 +64,7 @@ The GitLab token is read from a file only. A token in the environment shows in `
 | `MCP_GITLAB_URL` | where the MCP client of the sandbox reaches the server, such as `http://mcp-gitlab:4000` |
 | `MCP_AUTH_TOKEN` | the shared token, sent as `Authorization: Bearer <token>` or as `?token=<token>`, where the server requires one |
 
-### GitLab Token
+### GitLab token
 
 GitLab accepts two kinds of token at its MCP server: an OAuth access token with the scope `mcp`, and a fine-grained personal access token. For a server without a person in front of it, the fine-grained token is the one that fits:
 
@@ -67,7 +79,7 @@ A legacy personal access token is refused with 403, also with the scope `api`: G
 
 The server listens on port `4000`. [docker-compose.yml](docker-compose.yml) publishes it on every address of the host, IPv4 and IPv6, as long as `BIND_ADDRESS` is unset or empty. `BIND_ADDRESS` limits it to one address of the host: `127.0.0.1` serves the local machine alone, an IPv6 address stands in brackets, such as `[::1]`. `0.0.0.0` publishes on every IPv4 address and on no IPv6 address. Where the sandbox reaches the server over a Docker network, publish no port at all.
 
-### Sample Stack
+### Sample stack
 
 [docker-compose.yml](docker-compose.yml) reads the token from the file `gitlab_token` beside it, or from the file `GITLAB_TOKEN_SECRET` names, and needs `GITLAB_URL`:
 
@@ -82,19 +94,7 @@ GITLAB_URL=https://gitlab.example.com npm start
 - Otherwise `status` is `degraded`, and `message` names the missing variable.
 - The image carries a `HEALTHCHECK` that asks `/healthz` and prints its answer; it runs `/usr/bin/node` directly, because the image has no shell. The container is healthy in both states, so a compose file or a Swarm stack needs no healthcheck of its own.
 
-## Usage through MCP
-
-The sandbox connects with the streamable HTTP transport of MCP to `MCP_GITLAB_URL`. GitLab answers every `POST` with JSON and offers no event stream: `GET` returns its 405. `tools/list` returns the tools of the GitLab version, with their argument schemas. Three request headers of GitLab choose the tools: `X-Gitlab-Enabled-Mcp-Server-Toolsets` names toolsets, such as `ci`; `X-Gitlab-Enabled-Mcp-Server-Tools` names single tools; `X-Gitlab-Mcp-Server-Tool-Name-Prefix` puts a prefix before every tool name, such as `gitlab_`.
-
-Example call, read a project:
-
-```json
-{ "name": "get_project", "arguments": { "project_id": "mwaeckerlin/mcp-gitlab" } }
-```
-
-`SKILL.md` carries the instructions for the agent; the image ships it at `/app/skills/mcp-gitlab/SKILL.md`.
-
-## Troubleshooting
+### Troubleshooting
 
 | Answer | Cause | Action |
 |---|---|---|
@@ -119,4 +119,4 @@ npm run build
 npm test
 ```
 
-`npm run dev` starts the server from the sources. `npm test` runs the groups of [TESTS.md](TESTS.md) in one regression run: the feature register check, the compose contract, the type check and the unit tests, the dependency audit, the image contract and the end-to-end suite; a failed group does not stop the others, an interrupted run resumes where it was cut off, and `npm test -- --from <ID> --to <ID>` runs a range. The end-to-end suite (`tests/e2e.sh`, `test/docker-compose.yml`) starts a real GitLab CE from `gitlab/gitlab-ce`, in which `test/gitlab/setup.rb` creates a user, a private project, a fine-grained token and a legacy token; four servers with different tokens and a test client run beside it on internal networks, and the stack is removed with its volumes afterwards. `npm run test:e2e:up` starts and sets up that GitLab once and leaves it standing, so that every following `npm run test:e2e` and `npm test` builds and starts only the servers and the test client against it; `npm run test:e2e:down` removes it. GitLab CE 19.5.3 needed about four minutes until its `/-/readiness` answered and held 2.8GiB of memory; the health check of its image reports healthy before Rails can start, so the stack waits for `/-/readiness`, and the root password of the stack contains no common words, because GitLab refuses such a password and its database setup then fails. The image is built, tested and published for `linux/amd64` and `linux/arm64` by the reusable workflow of [mwaeckerlin/scratch](https://github.com/mwaeckerlin/scratch#publishing-on-docker-hub); `npm run deploy` pushes it.
+`npm run dev` starts the server from the sources. `npm test` runs the groups of [TESTS.md](TESTS.md) in one regression run: the feature register check, the compose contract, the type check and the unit tests, the dependency audit, the image contract and the end-to-end suite; a failed group does not stop the others, an interrupted run resumes where it was cut off, and `npm test -- --from <ID> --to <ID>` runs a range. The end-to-end suite (`tests/e2e.sh`, `test/docker-compose.yml`) starts a real GitLab CE from `gitlab/gitlab-ce`, in which `test/gitlab/setup.rb` creates a user, a private project, a fine-grained token and a legacy token; four servers with different tokens and a test client run beside it on internal networks, and the stack is removed with its volumes afterwards. `npm run test:e2e:up` starts and sets up that GitLab once and leaves it standing, so that every following `npm run test:e2e` and `npm test` builds and starts only the servers and the test client against it; `npm run test:e2e:down` removes it. GitLab CE 19.5.3 needed about four minutes until its `/-/readiness` answered and held 2.8GB of memory; the health check of its image reports healthy before Rails can start, so the stack waits for `/-/readiness`, and the root password of the stack contains no common words, because GitLab refuses such a password and its database setup then fails. The image is built, tested and published for `linux/amd64` and `linux/arm64` by the reusable workflow of [mwaeckerlin/scratch](https://github.com/mwaeckerlin/scratch#publishing-on-docker-hub); `npm run deploy` pushes it.

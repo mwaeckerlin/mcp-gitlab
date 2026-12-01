@@ -11,9 +11,10 @@ Register of all tests, sorted by the [FEATURES.md](FEATURES.md) number each test
 | 1 | `docs` | `npm run test:docs` | none | the files of the repository |
 | 2 | `compose` | `npm run test:compose` | none | `docker compose config` of `docker-compose.yml` with an empty env file |
 | 3 | `unit` | `npm run test:unit` | none | temporary files and local HTTP servers on free ports, removed by each test |
-| 4 | `audit` | `npm run test:audit` | none | `package-lock.json` |
-| 5 | `image` | `npm run test:image` | none | the image built by `npm run build`, containers without a network, removed by each check |
-| 6 | `e2e` | `npm run test:e2e` | none | the GitLab of `test/docker-compose.yml` that `npm run test:e2e:up` set up, reused and left standing; without one a fresh stack, removed with its volumes at the end; the servers and the test client are built and started fresh in every run |
+| 4 | `lock` | `npm run test:lock` | none | a temporary project with its own `package.json` and journal, removed by the test |
+| 5 | `audit` | `npm run test:audit` | none | `package-lock.json` |
+| 6 | `image` | `npm run test:image` | none | the image built by `npm run build`, containers without a network, removed by each check |
+| 7 | `e2e` | `npm run test:e2e` | none | the GitLab of `test/docker-compose.yml` that `npm run test:e2e:up` set up for this checkout, reused and left standing; without one a stack of the run under its own project name, removed with its volumes and images at the end; the servers and the test client are built and started fresh in every run |
 
 The journal `build/regression.json` (or the file `REGRESSION_JOURNAL` names) records the running group before it starts and its result as soon as it ends. After a crash or an interruption, `npm test` resumes with the interrupted group and keeps every group that passed. A run with failures is followed, on the next `npm test`, by a repair round over the failed groups only; once every group has passed, a complete final run follows on the same files, and only that run prints `APPROVED`. A changed file turns a final run back into a repair round.
 
@@ -22,6 +23,13 @@ The journal `build/regression.json` (or the file `REGRESSION_JOURNAL` names) rec
 - A single group runs alone with its script, such as `npm run test:e2e`.
 - `npm run test:e2e:up` starts and sets up the GitLab of the end-to-end stack and leaves it standing, `npm run test:e2e:down` removes the stack with its volumes. Between the two, every `npm run test:e2e` and every `npm test` reuses that GitLab: a double check that switches a line in the server and runs the end-to-end group in each phase starts GitLab once, and each phase only builds the image of the server again.
 - The unit tests run in at most 2 processes (`--test-concurrency=2`).
+
+## Lock of the regression run
+
+`npm run test:lock` runs `tests/regression-lock.sh` with the real command line of `tests/regression.mjs` in a temporary project, with a lock that counts a run as dead after 2s without a touch.
+
+- **F7** `tests/regression-lock.sh` › second_invocation_refused_while_the_first_runs, first_invocation_finishes_with_its_lock, lock_removed_with_the_run — a second invocation 4s into a 6s group is refused with exit 2, although the lock is older than its stale time, because the group runs as an asynchronous child and the lock keeps being touched (regression: a blocking child stopped the touches, and a live run could be taken over after a minute); the first run ends with 0 and removes its lock.
+- **F7** `tests/regression-lock.sh` › lock_of_a_dead_process_taken_over — a lock whose process no longer exists is taken over, not waited for.
 
 ## End-to-end against GitLab CE
 
@@ -80,6 +88,7 @@ The journal `build/regression.json` (or the file `REGRESSION_JOURNAL` names) rec
 - **F10** `tests/image-contract.sh` › no sh, no bash, no busybox, no perl, not_root — the image is headless and names an unprivileged user.
 - **F10** `tests/image-contract.sh` › build_context_without_tests — the build stage of the server image, built on its own, holds `src/server.ts` and neither `test/`, `tests/`, `.env` nor `test/e2e.env`; `.dockerignore` keeps them out, and `test/Dockerfile.dockerignore` gives the test client `test/e2e.mjs` alone.
 - **F11** `tests/image-contract.sh` › healthy_without_gitlab — the image started without `GITLAB_URL`, without a token and without a network turns healthy from its own `HEALTHCHECK`.
+- **F11, F8** `tests/image-contract.sh` › healthy_on_another_port, healthy_on_an_ipv6_host: with `MCP_GITLAB_PORT=4100`, and with `MCP_GITLAB_HOST=::1` and `MCP_GITLAB_PORT=4200`, the container turns healthy from its own `HEALTHCHECK` (regression: it asked `127.0.0.1:4000` whatever the server listened on).
 
 ## Workflow Contract
 
