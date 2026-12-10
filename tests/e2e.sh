@@ -43,6 +43,24 @@ _owned() {
         [[ -z "${id}" ]] && continue
         [[ "${owner}" == "${E2E_OWNER}" ]] || return 1
     done <<< "${listing}"
+    local kind filter name
+    for kind in volume network; do
+        for filter in "label=com.docker.compose.project=${STACK}" "name=${STACK}_"; do
+            if ! listing=$(docker "${kind}" ls --filter "${filter}" --format '{{.Name}} {{.Label "mcp-gitlab.e2e-owner"}}'); then
+                echo "the ${kind}s of the stack ${STACK} could not be listed, so the stack stays" >&2
+                return 1
+            fi
+            while read -r name owner; do
+                [[ -z "${name}" ]] && continue
+                # the name filter matches inside a name; only the prefix belongs to this project
+                [[ "${filter}" == name=* && "${name}" != "${STACK}_"* ]] && continue
+                if [[ "${owner}" != "${E2E_OWNER}" ]]; then
+                    echo "the stack ${STACK} holds the ${kind} ${name} of another owner, or of none, and stays" >&2
+                    return 1
+                fi
+            done <<< "${listing}"
+        done
+    done
 }
 _down() {
     if ! _owned; then

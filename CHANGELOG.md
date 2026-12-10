@@ -1,3 +1,9 @@
+- 2026-12-10 **1.0.8**
+    - The token-file instructions clarify that whitespace-only content also prevents startup. The lock description names the runner and its direct npm child.
+    - The end-to-end test removes a stack only when its volumes and networks also carry the owner of this checkout, so a test run never deletes the volume or network of another checkout.
+    - The image check removes its private image also when the run is interrupted, and a second interrupt during that removal no longer cuts it short.
+    - The regression run no longer counts a test group as passed when the files changed while it ran.
+
 - 2026-12-01 **1.0.7**
     - `cross-spawn` 7.1.2 replaces 7.0.6, which carries the critical advisory GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch files); `npm audit` reports no vulnerability.
 

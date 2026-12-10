@@ -125,11 +125,14 @@ secrets:
 
 volumes:
   gitlab-tokens:
+    labels: *labels
 
 networks:
   # MCP traffic between the test client and the mcp-gitlab servers only
   mcp-gitlab-test-client:
+    labels: *labels
     internal: true
   # GitLab traffic between the mcp-gitlab servers and GitLab only
   mcp-gitlab-upstream:
+    labels: *labels
     internal: true

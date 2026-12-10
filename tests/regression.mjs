@@ -13,7 +13,7 @@
 // Usage: node tests/regression.mjs [--list] [--from <id|position>] [--to <id|position>]
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 // stable ids; `requires` names the groups whose success a group needs, none here:
@@ -51,17 +51,28 @@ function position(value, fallback) {
   fail(`unknown test id or position «${value}»; known: ${IDS.map((id, i) => `${i + 1} ${id}`).join(", ")}`);
 }
 
-/** the identity of the files a test reads: every tracked and every new, not ignored file */
-function sourceIdentity() {
+/**
+ * What a test reads, measured now: every tracked and every new, not ignored file,
+ * once by its bytes (the identity) and once by its modification time. A group
+ * counts as passed only when both are the same before and after it ran, so an
+ * edit during the group, also one that is undone before the group ends, takes
+ * its pass away.
+ */
+// without git no file list exists; the identity of such a run stays the one of its start
+const WITHOUT_GIT = `no-git-${Date.now()}`;
+function sourceSnapshot() {
   const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8" });
-  if (listed.status !== 0) return `no-git-${Date.now()}`;
-  const hash = createHash("sha256");
+  if (listed.status !== 0) return { identity: WITHOUT_GIT, times: WITHOUT_GIT };
+  const content = createHash("sha256");
+  const times = createHash("sha256");
   for (const file of [...new Set(listed.stdout.split("\0").filter(Boolean))].sort()) {
-    hash.update(`${file}\0`);
-    hash.update(existsSync(file) ? readFileSync(file) : "deleted");
-    hash.update("\0");
+    const present = existsSync(file);
+    content.update(`${file}\0`);
+    content.update(present ? readFileSync(file) : "deleted");
+    content.update("\0");
+    times.update(`${file}\0${present ? statSync(file).mtimeMs : "deleted"}\0`);
   }
-  return hash.digest("hex");
+  return { identity: content.digest("hex"), times: times.digest("hex") };
 }
 
 function save(state) {
@@ -114,7 +125,9 @@ const expand = (id) => CASES.find((c) => c.id === id).requires.forEach((r) => { 
 const expanded = [...selected].filter((id) => !requested.has(id));
 
 const release = takeLock();
-const source = sourceIdentity();
+const begin = sourceSnapshot();
+// the files as they are now; measured again before and after every group and at the end
+let current = begin;
 let state = existsSync(JOURNAL) ? JSON.parse(readFileSync(JOURNAL, "utf8")) : undefined;
 // a journal of another inventory or of the earlier format starts afresh
 if (!state || JSON.stringify(state.inventory) !== JSON.stringify(CASES) || state.version !== 2) {
@@ -124,10 +137,14 @@ if (state.running) console.log(`regression: resuming, «${state.running}» was i
 state.running = null;
 save(state);
 
-const greenNow = (id) => state.last[id]?.outcome === "passed" && state.last[id].source === source;
+const greenNow = (id) => state.last[id]?.outcome === "passed" && state.last[id].source === current.identity;
 const neverGreen = (id) => state.last[id]?.outcome !== "passed";
 
 async function run(c, kind) {
+  // the files are read first, because they may have changed since the last measurement, and the
+  // prerequisites must have passed on exactly these files before the group starts
+  const before = sourceSnapshot();
+  current = before;
   const missing = c.requires.filter((r) => !greenNow(r));
   if (missing.length) {
     console.log(`regression: ${c.id} blocked by ${missing.join(", ")}`);
@@ -138,11 +155,16 @@ async function run(c, kind) {
   console.log(`\n=== regression ${kind}: ${c.id} (npm run ${c.script})`);
   const started = Date.now();
   const code = await runScript(c.script);
-  const record = { id: c.id, kind, source, seconds: Math.round((Date.now() - started) / 1000), exit: code, outcome: code === 0 ? "passed" : "failed" };
+  const after = sourceSnapshot();
+  current = after;
+  const unchanged = after.identity === before.identity && after.times === before.times;
+  const outcome = code !== 0 ? "failed" : unchanged ? "passed" : "changed";
+  const record = { id: c.id, kind, source: before.identity, seconds: Math.round((Date.now() - started) / 1000), exit: code, outcome };
   state.attempts.push(record);
   state.last[c.id] = record;
   state.running = null;
   save(state);
+  if (outcome === "changed") console.log(`=== regression: ${c.id} ended with 0, but its files changed while it ran, so its pass does not count`);
   console.log(`=== regression: ${c.id} ${record.outcome} in ${record.seconds}s`);
 }
 
@@ -151,8 +173,13 @@ for (const c of CASES) if (selected.has(c.id) && neverGreen(c.id)) await run(c, 
 for (const c of CASES) if (selected.has(c.id) && !greenNow(c.id) && !neverGreen(c.id)) await run(c, "catch-up");
 release();
 
+// the verdict rests on the files as they are now, not on those of the start
+const ending = sourceSnapshot();
+current = ending;
+if (ending.identity !== begin.identity) console.log("regression: the files changed during this run; only a group that ran on the current files counts");
+
 const green = IDS.filter(greenNow);
-const failed = IDS.filter((id) => state.last[id]?.outcome === "failed");
+const failed = IDS.filter((id) => ["failed", "changed"].includes(state.last[id]?.outcome));
 const pending = IDS.length - green.length - failed.length;
 const approved = green.length === IDS.length;
 const pct = (n) => `${((100 * n) / IDS.length).toFixed(0)}%`;
