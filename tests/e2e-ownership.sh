@@ -298,7 +298,7 @@ _check contract_create_without_an_id_fails_the_case_and_removes_nothing _check_a
 FAKE_RUN=conflict _contract _healthy img health
 _check contract_run_conflict_fails_the_case_and_removes_nothing _check_all '_result "0 1 img_health"' _no_container_call
 FAKE_LOGS=refused TOKEN_FILE_CONTENT=token _contract _start_refused img refusal refused
-_check contract_refusal_uses_and_removes_its_container_by_id _check_all '_result "1 0"' '_called "cp [^ ]+ ${CONTAINER}:/app/token"' \
+_check contract_refusal_uses_and_removes_its_container_by_id _check_all '_result "1 0"' '_called "cp [^ ]+ ${CONTAINER}:/run/secrets/token"' \
     '_called "start ${CONTAINER}"' '_called "wait ${CONTAINER}"' '_called "logs ${CONTAINER}"' '_called "rm -f ${CONTAINER}"'
 _contract _healthy img health
 _check contract_health_case_inspects_and_removes_its_container_by_id _check_all '_result "1 0"' '_called "inspect .*${CONTAINER}"' '_called "rm -f ${CONTAINER}"'

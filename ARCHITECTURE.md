@@ -67,8 +67,9 @@ refused --> [*]
 
 | Constraint | Consequence |
 | --- | --- |
-| Images of the family come from `mwaeckerlin/…` | build on `mwaeckerlin/nodejs-build`, runtime on the [headless](#headless) `mwaeckerlin/nodejs` |
-| The runtime has no shell | the `HEALTHCHECK` runs `/usr/bin/node` directly |
+| Images of the family come from `mwaeckerlin/…` | build on `mwaeckerlin/nodejs-build`, runtime on the [headless](#headless) `mwaeckerlin/scratch` with the single executable of the server |
+| The runtime has no shell | the `HEALTHCHECK` runs `/usr/bin/mcp-gitlab --health` directly |
+| The server runs under the permission model of Node.js | `sea/config.json` fixes `--permission` with the read of `/run`, the network and the bundled CA store, and `execArgvExtension` `none`, so the executable ignores `NODE_OPTIONS`; the Dockerfile bundles `src/main.ts` as an ES module with the global `esbuild` of `mwaeckerlin/nodejs-build` |
 | The interface towards the sandbox is the one of `mwaeckerlin/mcp-github` | streamable HTTP of [MCP](#mcp) at `/`, port 4000, `/healthz`, `MCP_AUTH_TOKEN` |
 | Tokens come from files | the token of the [code hosting service](#code-hosting-service) only from `GITLAB_TOKEN_FILE`, the shared token from `MCP_AUTH_TOKEN_FILE` or, as in `mwaeckerlin/mcp-github`, from `MCP_AUTH_TOKEN`; Docker secrets in a deployment |
 | Images are built and published by the [shared workflow](#shared-workflow) | the caller holds no build logic |

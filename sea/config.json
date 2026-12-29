@@ -1,0 +1,14 @@
+{
+  "main": "dist/bundle.mjs",
+  "mainFormat": "module",
+  "output": "dist/mcp-gitlab",
+  "disableExperimentalSEAWarning": true,
+  "execArgv": [
+    "--permission",
+    "--allow-net",
+    "--allow-fs-read=/run",
+    "--use-bundled-ca",
+    "--disable-warning=ExperimentalWarning"
+  ],
+  "execArgvExtension": "none"
+}

@@ -46,8 +46,9 @@ Every variable is optional; an empty value counts as unset.
 | Variable | Default | Effect |
 |---|---|---|
 | `GITLAB_URL` | empty: nothing is forwarded, MCP requests are answered 503 `gitlab_not_configured` | address of the GitLab instance, such as `https://gitlab.example.com`, with its sub path where GitLab lives under one; the server forwards to `<GITLAB_URL>/api/v4/mcp`. An address without `http://` or `https://`, or with a query, a fragment or credentials, stops the start |
-| `GITLAB_TOKEN_FILE` | empty: no token, GitLab answers 401 | file with the fine-grained personal access token of GitLab, such as the Docker secret `/run/secrets/gitlab_token`; trailing carriage returns and line feeds are removed; other whitespace stays in the token; a named file that does not exist, is a directory, cannot be read, is empty or holds only spaces, or a line break or another control character inside the token, stops the start |
-| `MCP_AUTH_TOKEN_FILE` | empty | file with the shared token that the sandbox presents, such as the Docker secret `/run/secrets/mcp_auth_token` |
+| `GITLAB_TOKEN_FILE` | empty: no token, GitLab answers 401 | file with the fine-grained personal access token of GitLab, such as the Docker secret `/run/secrets/gitlab_token`; the file must lie below `/run`, because the permission model of the image refuses every other path, a Kubernetes mount below `/var/run/secrets` and a relative path included; trailing carriage returns and line feeds are removed; other whitespace stays in the token; a named file that does not exist, is a directory, cannot be read, is empty or holds only spaces, or a line break or another control character inside the token, stops the start |
+| `MCP_AUTH_TOKEN_FILE` | empty | file with the shared token that the sandbox presents, such as the Docker secret `/run/secrets/mcp_auth_token`; the file must lie below `/run` |
+| `NODE_EXTRA_CA_CERTS` | empty | PEM file with the certificate authority of a GitLab behind a private CA, for example `/run/secrets/ca.pem`; mount it below `/run`, as the token files. Node.js reads it when it starts, outside the permission model, so the path is free; below `/run` keeps the one rule of the image. The environment variable `NODE_OPTIONS` has no effect |
 | `MCP_AUTH_TOKEN` | empty: use `MCP_AUTH_TOKEN_FILE` if set | the shared token itself, as in `mwaeckerlin/mcp-github`; set it or `MCP_AUTH_TOKEN_FILE`, both together stop the start |
 | `GITLAB_TIMEOUT` | `120` | seconds the server waits for the answer of GitLab before it answers 502 `gitlab_unreachable`; 1 to 86400 |
 | `MCP_GITLAB_HOST` | `0.0.0.0` | address the server listens on |
@@ -94,7 +95,38 @@ GITLAB_URL=https://gitlab.example.com npm start
 - `GET /healthz` answers 200 while the process runs, without `MCP_AUTH_TOKEN`.
 - With `GITLAB_URL` and a token configured: `{ "ok": true, "status": "ready", "gitlabUrlConfigured": true, "gitlabTokenConfigured": true }`.
 - Otherwise `status` is `degraded`, and `message` names the missing variable. This endpoint checks local configuration; it does not check GitLab's availability or token permissions.
-- The image carries a `HEALTHCHECK` that asks `/healthz` and prints its answer; it runs `/usr/bin/node` directly, because the image has no shell. The container is healthy in both states, so a compose file or a Swarm stack needs no healthcheck of its own.
+- The image carries a `HEALTHCHECK` that asks `/healthz` and prints its answer; it runs `/usr/bin/mcp-gitlab --health` directly, because the image has no shell. The container is healthy in both states, so a compose file or a Swarm stack needs no healthcheck of its own.
+
+### Single executable and permission model
+
+The server is one executable, `/usr/bin/mcp-gitlab`, a [Node.js single executable application](https://nodejs.org/api/single-executable-applications.html) that contains Node.js and the server. Beside it the image holds the shared libraries the executable links, the ICU data, `SKILL.md` at `/app/skills/mcp-gitlab/SKILL.md` and the software bill of materials at `/usr/share/sbom/mcp-gitlab.cdx.json` (CycloneDX; the server bundles no npm package, so it lists none). The image has no separate `node` and no `node_modules`.
+
+The executable runs under the [permission model](https://nodejs.org/api/permissions.html) of Node.js. The options are fixed in the executable, which ignores `NODE_OPTIONS`, and its only argument is `--health`: any other argument ends it with status 2.
+
+| Option | Why the server needs it |
+|---|---|
+| `--allow-fs-read=/run` | the token files of Docker secrets under `/run/secrets` and of other secret mounts below `/run`, `GITLAB_TOKEN_FILE` and `MCP_AUTH_TOKEN_FILE` |
+| `--allow-net` | the listener on `MCP_GITLAB_PORT` and the requests to `GITLAB_URL`; Node.js 26 restricts the network only as a whole, not by address |
+| `--use-bundled-ca` | the CA certificates of Node.js, because the image has no CA bundle of its own |
+| `--disable-warning=ExperimentalWarning` | `--allow-net` prints an experimental warning that would fill every log |
+
+Everything else is refused: the server has no write access to the file system, starts no child process, loads no native add-on and starts no worker. A token file outside `/run` prevents the server from starting, with the message `GITLAB_TOKEN_FILE names <path>, which cannot be read: the permission model of the image lets the server read token files below /run only (ERR_ACCESS_DENIED); mount the file below /run, such as /run/secrets/<name>, and point GITLAB_TOKEN_FILE at it`. Mount a token file below `/run`, where Docker and Swarm mount secrets. `SKILL.md` is a plain file in the image that the server does not read.
+
+A private certificate authority is the one file outside this rule: Node.js reads `NODE_EXTRA_CA_CERTS` in its startup code, before the permission model applies, so the CA file is read from any path. Mount it below `/run` as well, such as `/run/secrets/ca.pem`, so that the one rule for every file holds. For example:
+
+```yaml
+services:
+  mcp-gitlab:
+    environment:
+      GITLAB_URL: https://gitlab.example.com
+      NODE_EXTRA_CA_CERTS: /run/secrets/ca.pem
+    secrets:
+      - ca.pem
+
+secrets:
+  ca.pem:
+    file: ./ca.pem
+```
 
 ### Troubleshooting
 
@@ -108,6 +140,8 @@ GITLAB_URL=https://gitlab.example.com npm start
 | 502 `gitlab_unreachable` | GitLab did not answer within `GITLAB_TIMEOUT` or not at all | check `GITLAB_URL` and the network; the message names the cause |
 | 503 `gitlab_not_configured` | `GITLAB_URL` not set | set `GITLAB_URL` |
 | start refused: `GITLAB_TOKEN_FILE names <path>, which cannot be read: …` | the file does not exist, is a directory, or the server's user may not read it | mount the secret at that path, or correct `GITLAB_TOKEN_FILE` |
+| start refused: `GITLAB_TOKEN_FILE names <path>, which cannot be read: the permission model of the image lets the server read token files below /run only (ERR_ACCESS_DENIED); …` | the file lies outside `/run`, such as a Kubernetes mount below `/var/run/secrets`, a path below `/etc`, or a relative path | mount the secret below `/run`, such as `/run/secrets/<name>`, and correct `GITLAB_TOKEN_FILE` or `MCP_AUTH_TOKEN_FILE` |
+| `Ignoring extra certs from <path>, load failed: …` in the log | `NODE_EXTRA_CA_CERTS` names a file that does not exist or cannot be read, so the certificate authority of GitLab stays unknown | mount the CA file below `/run`, such as `/run/secrets/ca.pem`, readable by the server's user |
 | start refused: `GITLAB_TOKEN_FILE names <path>, which is empty` | the secret holds no token | recreate the secret with the token |
 | start refused: `GITLAB_TOKEN_FILE names <path>, which holds a line break inside the token`, `MCP_AUTH_TOKEN holds a control character inside the token` | the token has a line break or another control character inside, often two tokens or a text pasted into the secret; no such token can stand in an HTTP header | recreate the secret, or set the variable, with the token alone |
 | start refused: `MCP_AUTH_TOKEN and MCP_AUTH_TOKEN_FILE are both set` | both ways of giving the shared token are configured | remove one of them |
@@ -116,12 +150,12 @@ GITLAB_URL=https://gitlab.example.com npm start
 
 ```bash
 npm install
-npm run build:ts
+npm run build:ts  # checks the types; the image build bundles the sources with the global esbuild of mwaeckerlin/nodejs-build and builds the executable
 npm run build
 npm test
 ```
 
-`npm run dev` starts the server from source. `npm test` runs the groups of [TESTS.md](TESTS.md) in one regression run: the feature register check, the compose contract, the type check and the unit tests, the dependency audit, the image contract and the end-to-end suite; a failed group does not stop the others, an interrupted run resumes where it was cut off, and `npm test -- --from <ID> --to <ID>` runs a range.
+`npm run dev` starts the server from source. `npm test` runs the groups of [TESTS.md](TESTS.md) in one regression run: the feature register check, the compose contract, the type check and the unit tests, the dependency audit, the image contract and the end-to-end suite. The image contract checks that the image holds no `node` and no `node_modules`, ships `SKILL.md` and the SBOM, runs as a user other than root and turns healthy; that another argument than `--health` ends the executable with status 2; that a token file outside `/run` is refused by the permission model, also with a `NODE_OPTIONS` value that tries to widen it; and that a GitLab behind a private certificate authority is reached with `NODE_EXTRA_CA_CERTS` and not without it. A failed group does not stop the others, an interrupted run resumes where it was cut off, and `npm test -- --from <ID> --to <ID>` runs a range.
 
 ### Test stack
 

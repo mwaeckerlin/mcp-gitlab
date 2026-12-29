@@ -1,8 +1,8 @@
 {
   "name": "@mwaeckerlin/mcp-gitlab",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "MCP server for sandboxed agents that forwards to the MCP server of GitLab and adds the GitLab token on the server side.",
-  "main": "dist/server.js",
+  "main": "src/main.ts",
   "scripts": {
     "build": "docker compose build",
     "build:ts": "tsc -p tsconfig.json",
@@ -12,7 +12,7 @@
     "start:dev": "docker compose up --build --force-recreate --remove-orphans",
     "stop": "docker compose down",
     "deploy": "docker compose push",
-    "dev": "tsx src/server.ts",
+    "dev": "tsx src/main.ts",
     "test": "node tests/regression.mjs",
     "test:list": "node tests/regression.mjs --list",
     "test:docs": "bash tests/docs-contract.sh",
@@ -21,6 +21,7 @@
     "test:unit": "tsc -p tsconfig.json --noEmit && tsx --test --test-concurrency=2 src/*.test.ts",
     "test:audit": "npm audit --audit-level=low --workspaces=false",
     "test:image": "bash tests/with-image.sh mwaeckerlin/mcp-gitlab tests/image-contract.sh",
+    "test:image:contract": "bash tests/image-contract.sh",
     "test:e2e": "bash tests/e2e.sh",
     "test:e2e:up": "bash tests/e2e.sh up",
     "test:e2e:down": "bash tests/e2e.sh down"

@@ -4,11 +4,17 @@ export type ReadTextFile = (path: string) => string;
 
 const readUtf8: ReadTextFile = (path) => readFileSync(path, "utf8");
 
-function unreadableReason(error: unknown): string {
+/** The one directory the permission model of the image lets the server read, `--allow-fs-read` in sea/config.json. */
+export const TOKEN_FILE_DIRECTORY = "/run";
+
+function unreadableReason(error: unknown, fileVariable: string): string {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ENOENT") return "it does not exist";
   if (code === "EACCES" || code === "EPERM") return "the server has no permission to read it";
   if (code === "EISDIR") return "it is a directory";
+  if (code === "ERR_ACCESS_DENIED") {
+    return `the permission model of the image lets the server read token files below ${TOKEN_FILE_DIRECTORY} only (ERR_ACCESS_DENIED); mount the file below ${TOKEN_FILE_DIRECTORY}, such as ${TOKEN_FILE_DIRECTORY}/secrets/<name>, and point ${fileVariable} at it`;
+  }
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -43,7 +49,7 @@ export function loadTokenFile(env: NodeJS.ProcessEnv, fileVariable: string, read
   try {
     content = readFile(path);
   } catch (error: unknown) {
-    throw new Error(`${fileVariable} names ${path}, which cannot be read: ${unreadableReason(error)}`);
+    throw new Error(`${fileVariable} names ${path}, which cannot be read: ${unreadableReason(error, fileVariable)}`);
   }
 
   const token = content.replace(/[\r\n]+$/, "");

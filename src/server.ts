@@ -1,7 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import { pathToFileURL } from "node:url";
 import { loadServerConfigFromEnv, type ServerConfig } from "./config.js";
 
 /** request headers of the MCP HTTP transport that reach GitLab; every other header stays here */
@@ -186,15 +185,4 @@ export async function main(): Promise<void> {
     httpServer.listen(config.port, config.host, () => resolve());
   });
   console.error(`MCP GitLab listening on http://${config.host}:${config.port}, forwarding to ${config.mcpEndpoint?.href ?? "nothing (GITLAB_URL not set)"}`);
-}
-
-const entryPoint = process.argv[1];
-const isDirectRun = typeof entryPoint === "string" && pathToFileURL(entryPoint).href === import.meta.url;
-
-if (isDirectRun) {
-  main().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`Failed to start server: ${message}`);
-    process.exit(1);
-  });
 }

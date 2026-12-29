@@ -1,3 +1,15 @@
+- 2026-12-29 **1.0.9**
+    - The image holds the server as one executable, `/usr/bin/mcp-gitlab`, and no `node` and no `node_modules`; `mcp-gitlab --health` is the health check.
+    - The executable runs under the permission model of Node.js and reads files below `/run` only; a token file elsewhere prevents the start with a message that names the permission model and where to mount the file. Token files of Docker secrets keep working.
+    - A GitLab behind a private certificate authority is reached with `NODE_EXTRA_CA_CERTS`, which Node.js reads at its start at any path; mount the CA file below `/run`, such as `/run/secrets/ca.pem`.
+    - Breaking change, token files: `GITLAB_TOKEN_FILE` and `MCP_AUTH_TOKEN_FILE` must lie below `/run`. Migration: mount the secret below `/run`, such as `/run/secrets/<name>`, and point the variable at it. Docker and Swarm secrets already lie there. A Kubernetes mount below `/var/run/secrets` and a relative path are refused; mount the secret with a `mountPath` below `/run` and use an absolute path.
+    - Breaking change, `NODE_OPTIONS`: it has no effect any more. The earlier image set `NODE_OPTIONS=--use-bundled-ca`, which the executable now carries itself; options a deployment added, such as `--max-old-space-size`, are ignored. There is no replacement, because the options of the executable are fixed.
+    - Breaking change, arguments: the executable knows `--health` only; a container argument or a `command:` override ends it with status 2.
+    - Migration of a deployment: remove `command:`, `entrypoint:` and `NODE_OPTIONS` from the service.
+    - Breaking change, files: `/usr/bin/node`, `/app/dist/*` (also `/app/dist/healthcheck.js`), `/app/node_modules` and `/app/package.json` do not exist any more. A healthcheck override uses `["/usr/bin/mcp-gitlab", "--health"]`.
+    - The image ships the list of its bundled npm packages as `/usr/share/sbom/mcp-gitlab.cdx.json`.
+    - The lock file takes `hono` to 4.13.26 (a dependency of `@modelcontextprotocol/sdk`, used by the tests), which fixes advisory GHSA-fchq-xxfc-3c5m (AWS Lambda adapters of Hono put the `Host` header unchecked into the request URL); `npm audit` reports 0 vulnerabilities again.
+
 - 2026-12-10 **1.0.8**
     - The token-file instructions clarify that whitespace-only content also prevents startup. The lock description names the runner and its direct npm child.
     - The end-to-end test removes a stack only when its volumes and networks also carry the owner of this checkout, so a test run never deletes the volume or network of another checkout.

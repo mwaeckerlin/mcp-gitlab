@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { loadToken, loadTokenFile } from "./token-file.js";
+import { TOKEN_FILE_DIRECTORY, loadToken, loadTokenFile } from "./token-file.js";
 
 const DIR = mkdtempSync(join(tmpdir(), "mcp-gitlab-token-file-"));
 after(() => rmSync(DIR, { recursive: true, force: true }));
@@ -85,6 +85,16 @@ test("loadTokenFile: an unreadable file stops the start", () => {
   assert.throws(
     () => loadTokenFile({ F: path }, "F", read),
     (error: Error) => error.message === `F names ${path}, which cannot be read: the server has no permission to read it`
+  );
+});
+
+// the permission model exists only in the executable of the image, so its refusal is simulated here;
+// tests/image-contract.sh › token_file_outside_the_permitted_directory shows it in the image
+test("loadTokenFile: a file the permission model refuses stops the start and names the permitted directory", () => {
+  const read = () => { throw Object.assign(new Error("Access to this API has been restricted"), { code: "ERR_ACCESS_DENIED" }); };
+  assert.throws(
+    () => loadTokenFile({ F: "/etc/hostname" }, "F", read),
+    (error: Error) => error.message === `F names /etc/hostname, which cannot be read: the permission model of the image lets the server read token files below ${TOKEN_FILE_DIRECTORY} only (ERR_ACCESS_DENIED); mount the file below ${TOKEN_FILE_DIRECTORY}, such as ${TOKEN_FILE_DIRECTORY}/secrets/<name>, and point F at it`
   );
 });
 
